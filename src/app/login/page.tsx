@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, BookOpen, Loader2, Lock } from "lucide-react";
+import { ArrowRight, Loader2, Lock } from "lucide-react";
 import {
   createSupabaseBrowserClient,
   isSupabaseClientConfigured,
@@ -61,8 +61,13 @@ export default function LoginPage() {
 
       <div className="relative w-full max-w-md rounded-3xl border border-[#23293a] bg-[#12151e] p-7 shadow-2xl">
         <div className="mb-6 flex flex-col items-center text-center">
-          <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#f05252] text-white shadow-lg shadow-[#f05252]/30">
-            <BookOpen className="h-6 w-6" strokeWidth={2.2} />
+          <span className="mb-3 flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl border border-white/15 bg-[#090b10] shadow-xl shadow-[#f05252]/20">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/kuroshelf-logo.png"
+              alt="KuroShelf"
+              className="h-11 w-11 object-contain drop-shadow-[0_0_8px_rgba(255,255,255,0.35)]"
+            />
           </span>
           <h1 className="text-xl font-bold text-white">KuroShelf</h1>
           <p className="mt-1 inline-flex items-center gap-1.5 text-xs text-[#98a2b3]">

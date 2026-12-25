@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  BookOpen,
   Cloud,
   Library,
   LogIn,
@@ -31,8 +30,13 @@ export function Navbar() {
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-7">
             <Link href="/" className="group flex items-center gap-2.5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#ff6b6b] to-[#dc3545] text-white shadow-lg shadow-[#f05252]/30 ring-1 ring-white/20 transition-transform duration-200 group-hover:scale-105">
-                <BookOpen className="h-4 w-4" strokeWidth={2.4} />
+              <span className="relative flex h-9 w-9 items-center justify-center overflow-hidden rounded-xl border border-white/15 bg-[#090b10] shadow-lg shadow-[#f05252]/15 transition-transform duration-200 group-hover:scale-105 group-hover:border-[#f05252]/40">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/kuroshelf-logo.png"
+                  alt="KuroShelf"
+                  className="h-7 w-7 object-contain drop-shadow-[0_0_6px_rgba(255,255,255,0.35)]"
+                />
               </span>
               <div className="leading-tight">
                 <span className="block text-[15px] font-bold tracking-tight text-white">
