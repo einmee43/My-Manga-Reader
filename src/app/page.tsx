@@ -30,7 +30,7 @@ import type { SeriesStatus } from "@/types/manga";
 type SortKey = "lastRead" | "updated" | "title";
 
 export default function LibraryPage() {
-  const { series, chapters, progress } = useMangaStore();
+  const { series, chapters, progress, isLiveMode } = useMangaStore();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<SeriesStatus | "all">("all");
   const [selectedTag, setSelectedTag] = useState<string>("all");
@@ -177,7 +177,11 @@ export default function LibraryPage() {
               </div>
 
               {/* Quick Library Stats */}
-              <div className="grid grid-cols-3 gap-2.5 md:w-72">
+              <div
+                className={`grid gap-2.5 md:w-72 ${
+                  isLiveMode ? "grid-cols-3" : "grid-cols-2"
+                }`}
+              >
                 <div className="rounded-2xl border border-[#23293a] bg-[#0b0d12]/80 p-3.5 text-center">
                   <p className="text-xl font-bold text-white">{series.length}</p>
                   <p className="mt-0.5 text-[11px] text-[#98a2b3]">เรื่องทั้งหมด</p>
@@ -188,12 +192,14 @@ export default function LibraryPage() {
                   </p>
                   <p className="mt-0.5 text-[11px] text-[#98a2b3]">ตอนพร้อมอ่าน</p>
                 </div>
-                <div className="rounded-2xl border border-[#23293a] bg-[#0b0d12]/80 p-3.5 text-center">
-                  <p className="text-xl font-bold text-amber-300">
-                    {totalDraftChapters}
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-[#98a2b3]">ฉบับร่าง</p>
-                </div>
+                {isLiveMode && (
+                  <div className="rounded-2xl border border-[#23293a] bg-[#0b0d12]/80 p-3.5 text-center">
+                    <p className="text-xl font-bold text-amber-300">
+                      {totalDraftChapters}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[#98a2b3]">ฉบับร่าง</p>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -235,12 +241,33 @@ export default function LibraryPage() {
             )}
           </section>
         ) : (
-          <section className="mb-8 rounded-3xl border border-[#23293a] bg-[#12151e] p-8 text-center">
-            <Sparkles className="mx-auto mb-3 h-8 w-8 text-[#f05252]" />
-            <h1 className="text-xl font-bold text-white">คลังมังงะส่วนตัวของคุณ</h1>
-            <p className="mt-1 text-sm text-[#98a2b3]">
-              เริ่มเพิ่มเรื่องแรกหรืออัปโหลดตอนที่แปลไว้ได้เลย
-            </p>
+          <section className="mb-8 rounded-3xl border border-[#23293a] bg-[#12151e] p-6 sm:p-8">
+            <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+              <div>
+                <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-[#f05252]/30 bg-[#f05252]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#ff8686]">
+                  <Sparkles className="h-3 w-3" />
+                  KuroShelf Library
+                </div>
+                <h1 className="text-xl font-bold text-white sm:text-2xl">
+                  คลังมังงะแปล
+                </h1>
+                <p className="mt-1 text-sm text-[#98a2b3]">
+                  เลือกเรื่องด้านล่างเพื่อเปิดอ่านได้เลย — จำหน้าที่อ่านค้างไว้ในเครื่องนี้ให้อัตโนมัติ
+                </p>
+              </div>
+              <div className="flex gap-2.5">
+                <div className="rounded-2xl border border-[#23293a] bg-[#0b0d12]/80 px-4 py-2.5 text-center">
+                  <p className="text-lg font-bold text-white">{series.length}</p>
+                  <p className="text-[10px] text-[#98a2b3]">เรื่อง</p>
+                </div>
+                <div className="rounded-2xl border border-[#23293a] bg-[#0b0d12]/80 px-4 py-2.5 text-center">
+                  <p className="text-lg font-bold text-emerald-300">
+                    {totalPublishedChapters}
+                  </p>
+                  <p className="text-[10px] text-[#98a2b3]">ตอนพร้อมอ่าน</p>
+                </div>
+              </div>
+            </div>
           </section>
         )}
 
@@ -258,30 +285,32 @@ export default function LibraryPage() {
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Link
-                href="/upload?tab=sync"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#23293a] bg-[#12151e] px-3.5 py-2.5 text-sm font-medium text-[#d0d5dd] transition hover:border-[#343d54] hover:text-white"
-              >
-                <FolderSync className="h-4 w-4 text-emerald-400" />
-                <span>Sync Drive</span>
-              </Link>
-              <Link
-                href="/upload"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#23293a] bg-[#12151e] px-3.5 py-2.5 text-sm font-medium text-[#d0d5dd] transition hover:border-[#343d54] hover:text-white"
-              >
-                <Upload className="h-4 w-4" />
-                <span>อัปโหลดตอน</span>
-              </Link>
-              <button
-                type="button"
-                onClick={() => setAddModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#f05252] px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-[#f05252]/20 transition hover:bg-[#e03e3e]"
-              >
-                <Plus className="h-4 w-4" />
-                <span>เพิ่มเรื่องใหม่</span>
-              </button>
-            </div>
+            {isLiveMode && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Link
+                  href="/upload?tab=sync"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#23293a] bg-[#12151e] px-3.5 py-2.5 text-sm font-medium text-[#d0d5dd] transition hover:border-[#343d54] hover:text-white"
+                >
+                  <FolderSync className="h-4 w-4 text-emerald-400" />
+                  <span>Sync Drive</span>
+                </Link>
+                <Link
+                  href="/upload"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#23293a] bg-[#12151e] px-3.5 py-2.5 text-sm font-medium text-[#d0d5dd] transition hover:border-[#343d54] hover:text-white"
+                >
+                  <Upload className="h-4 w-4" />
+                  <span>อัปโหลดตอน</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setAddModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#f05252] px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-[#f05252]/20 transition hover:bg-[#e03e3e]"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>เพิ่มเรื่องใหม่</span>
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -405,7 +434,7 @@ export default function LibraryPage() {
                       series={item}
                       className="transition duration-300 group-hover:-translate-y-1 group-hover:shadow-2xl"
                     />
-                    {draftCount > 0 && (
+                    {isLiveMode && draftCount > 0 && (
                       <span className="absolute bottom-3 right-2.5 rounded-md border border-amber-400/35 bg-black/80 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 backdrop-blur">
                         ร่าง {draftCount}
                       </span>

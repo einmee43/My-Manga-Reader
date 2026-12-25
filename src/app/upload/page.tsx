@@ -16,6 +16,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
+import { OwnerGate } from "@/components/OwnerGate";
 import { useMangaStore } from "@/lib/store";
 import { formatBytes, naturalCompare, padChapterFolder, slugifyDriveFolder } from "@/lib/format";
 import {
@@ -26,7 +27,7 @@ import {
 function UploadWorkspaceContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { series, rootFolderId, addChapter, isLiveMode, refreshLiveData } =
+  const { series, rootFolderId, addChapter, isLiveMode, hydrated, refreshLiveData } =
     useMangaStore();
 
   const initialTab = searchParams.get("tab") === "sync" ? "sync" : "upload";
@@ -319,6 +320,21 @@ function UploadWorkspaceContent() {
       )
     );
   };
+
+  if (!hydrated) {
+    return (
+      <div className="min-h-screen bg-[#0b0d12]">
+        <Navbar />
+        <div className="p-16 text-center text-sm text-[#98a2b3]">
+          กำลังตรวจสอบสิทธิ์...
+        </div>
+      </div>
+    );
+  }
+
+  if (!isLiveMode) {
+    return <OwnerGate title="หน้าอัปโหลด / Sync เฉพาะเจ้าของคลัง" />;
+  }
 
   return (
     <div className="min-h-screen bg-[#0b0d12]">

@@ -46,11 +46,17 @@ export async function GET() {
   if (driveConfigured) {
     try {
       const info = await getDriveStorageInfo();
-      driveInfo = { ok: true, ...info };
+      driveInfo = userEmail
+        ? { ok: true, ...info }
+        : { ok: true, rootFolderName: info.rootFolderName };
     } catch (err) {
       driveInfo = {
         ok: false,
-        error: err instanceof Error ? err.message : "เชื่อมต่อ Drive ไม่สำเร็จ",
+        error: userEmail
+          ? err instanceof Error
+            ? err.message
+            : "เชื่อมต่อ Drive ไม่สำเร็จ"
+          : "เชื่อมต่อ Drive ไม่สำเร็จ",
       };
     }
   }

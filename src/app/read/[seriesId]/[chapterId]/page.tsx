@@ -29,6 +29,7 @@ function ReaderContent({
   const searchParams = useSearchParams();
   const {
     isLiveMode,
+    isPublicCatalog,
     getSeriesById,
     getChaptersBySeries,
     getPagesByChapter,
@@ -62,7 +63,7 @@ function ReaderContent({
   const [loadingPages, setLoadingPages] = useState(false);
 
   useEffect(() => {
-    if (!isLiveMode || !chapter || pages.length > 0) return;
+    if ((!isLiveMode && !isPublicCatalog) || !chapter || pages.length > 0) return;
     let active = true;
     const timer = window.setTimeout(() => {
       setLoadingPages(true);
@@ -74,7 +75,7 @@ function ReaderContent({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [isLiveMode, chapter, pages.length, loadPagesForChapter]);
+  }, [isLiveMode, isPublicCatalog, chapter, pages.length, loadPagesForChapter]);
 
   const initialPage = Math.min(
     Math.max(1, Number(searchParams.get("page")) || 1),

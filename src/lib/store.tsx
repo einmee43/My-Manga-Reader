@@ -33,6 +33,7 @@ import {
 } from "@/lib/supabase/client";
 
 const STORAGE_KEY = "kuroshelf_manga_store_v1";
+const GUEST_PROGRESS_KEY = "kuroshelf_guest_progress_v1";
 
 interface PersistedState {
   series: Series[];
@@ -112,8 +113,10 @@ function paletteFromDb(
 
 interface MangaStoreContextValue {
   hydrated: boolean;
-  /** True when authenticated with Supabase Auth & reading/writing live DB. */
+  /** True when authenticated with Supabase Auth & reading/writing live DB (owner). */
   isLiveMode: boolean;
+  /** True when viewing real published catalog from Supabase as a guest/friend (read-only). */
+  isPublicCatalog: boolean;
   userEmail: string | null;
   userId: string | null;
   loadingLive: boolean;
@@ -183,12 +186,88 @@ export function MangaStoreProvider({
   const [state, setState] = useState<PersistedState>(DEFAULT_STATE);
   const [hydrated, setHydrated] = useState(false);
   const [isLiveMode, setIsLiveMode] = useState(false);
+  const [isPublicCatalog, setIsPublicCatalog] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [loadingLive, setLoadingLive] = useState(false);
   const [sessionPages, setSessionPages] = useState<Record<string, MangaPage[]>>(
     {}
   );
+
+  const loadPublicSnapshot = useCallback(async (): Promise<boolean> => {
+    try {
+      const res = await fetch("/api/public/library", { cache: "no-store" });
+      if (!res.ok) return false;
+      const payload = (await res.json()) as {
+        configured?: boolean;
+        series?: Array<Record<string, unknown>>;
+        chapters?: Array<Record<string, unknown>>;
+      };
+      if (!payload.configured) return false;
+
+      const mappedSeries: Series[] = (payload.series ?? []).map((row) => ({
+        id: row.id as string,
+        title: row.title as string,
+        altTitle: (row.alt_title as string) || "",
+        description: (row.description as string) || "",
+        tags: Array.isArray(row.tags) ? (row.tags as string[]) : [],
+        status: (row.status as SeriesStatus) || "ongoing",
+        defaultReadMode: (row.default_read_mode as ReadMode) || "paged_rtl",
+        driveFolderId: "",
+        coverDriveId: (row.cover_drive_id as string) || "",
+        coverImageUrl: row.cover_drive_id
+          ? `/api/drive/${row.cover_drive_id as string}`
+          : undefined,
+        coverStyle: paletteFromDb(
+          row.cover_accent as string | null,
+          row.cover_kanji as string | null,
+          row.cover_badge as string | null,
+          row.id as string
+        ),
+        createdAt: row.created_at as string,
+        updatedAt: row.updated_at as string,
+      }));
+
+      const mappedChapters: Chapter[] = (payload.chapters ?? []).map((row) => ({
+        id: row.id as string,
+        seriesId: row.series_id as string,
+        chapterNumber: Number(row.chapter_number),
+        title: (row.title as string) || "",
+        driveFolderId: "",
+        isDraft: false,
+        isRead: false,
+        pageCount: Number(row.page_count ?? 0),
+        createdAt: row.created_at as string,
+        updatedAt: row.updated_at as string,
+      }));
+
+      let guestProgress: ReadingProgress[] = [];
+      try {
+        const rawGuest = window.localStorage.getItem(GUEST_PROGRESS_KEY);
+        if (rawGuest) {
+          const parsed = JSON.parse(rawGuest) as ReadingProgress[];
+          if (Array.isArray(parsed)) guestProgress = parsed;
+        }
+      } catch {
+        // ignore
+      }
+
+      setIsLiveMode(false);
+      setIsPublicCatalog(true);
+      setUserId(null);
+      setUserEmail(null);
+      setState((prev) => ({
+        ...prev,
+        series: mappedSeries,
+        chapters: mappedChapters,
+        progress: guestProgress,
+        glossary: [],
+      }));
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
 
   const loadLiveSnapshot = useCallback(async (uid: string, email: string | null) => {
     setLoadingLive(true);
@@ -274,6 +353,7 @@ export function MangaStoreProvider({
       );
 
       setIsLiveMode(true);
+      setIsPublicCatalog(false);
       setUserId(uid);
       setUserEmail(email);
       setState((prev) => ({
@@ -300,7 +380,7 @@ export function MangaStoreProvider({
     }
   }, [loadLiveSnapshot]);
 
-  // Initial hydration: check Supabase Auth first; fallback cleanly to Demo localStorage
+  // Initial hydration: owner Supabase Auth -> public read-only catalog -> demo fallback
   useEffect(() => {
     const timerId = window.setTimeout(() => {
       void (async () => {
@@ -315,8 +395,15 @@ export function MangaStoreProvider({
               return;
             }
           } catch {
-            // Fall through to demo mode
+            // Fall through to public catalog
           }
+        }
+
+        // Load real published catalog for friends/guests without login
+        const loadedPublic = await loadPublicSnapshot();
+        if (loadedPublic) {
+          setHydrated(true);
+          return;
         }
 
         try {
@@ -352,7 +439,7 @@ export function MangaStoreProvider({
     }, 0);
 
     return () => window.clearTimeout(timerId);
-  }, [loadLiveSnapshot]);
+  }, [loadLiveSnapshot, loadPublicSnapshot]);
 
   // Listen to auth changes (login / logout)
   useEffect(() => {
@@ -364,25 +451,29 @@ export function MangaStoreProvider({
       if (session?.user) {
         void loadLiveSnapshot(session.user.id, session.user.email ?? null);
       } else if (isLiveMode) {
-        setIsLiveMode(false);
-        setUserId(null);
-        setUserEmail(null);
         setSessionPages({});
-        setState(DEFAULT_STATE);
+        void loadPublicSnapshot();
       }
     });
     return () => subscription.unsubscribe();
-  }, [isLiveMode, loadLiveSnapshot]);
+  }, [isLiveMode, loadLiveSnapshot, loadPublicSnapshot]);
 
-  // Persist demo state to localStorage ONLY when NOT in live mode
+  // Persist demo state OR guest reading progress to localStorage
   useEffect(() => {
     if (!hydrated || isLiveMode) return;
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      if (isPublicCatalog) {
+        window.localStorage.setItem(
+          GUEST_PROGRESS_KEY,
+          JSON.stringify(state.progress)
+        );
+      } else {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      }
     } catch {
       // ignore
     }
-  }, [state, hydrated, isLiveMode]);
+  }, [state, hydrated, isLiveMode, isPublicCatalog]);
 
   const getSeriesById = useCallback(
     (id: string) => state.series.find((s) => s.id === id),
@@ -407,19 +498,51 @@ export function MangaStoreProvider({
       if (sessionPages[chapter.id]) {
         return sessionPages[chapter.id];
       }
-      if (isLiveMode) {
+      if (isLiveMode || isPublicCatalog) {
         return [];
       }
       return buildDemoPages(chapter);
     },
-    [sessionPages, isLiveMode]
+    [sessionPages, isLiveMode, isPublicCatalog]
   );
 
   const loadPagesForChapter = useCallback(
     async (chapter: Chapter): Promise<MangaPage[]> => {
-      if (!isLiveMode) {
+      if (!isLiveMode && !isPublicCatalog) {
         return sessionPages[chapter.id] ?? buildDemoPages(chapter);
       }
+
+      if (isPublicCatalog && !isLiveMode) {
+        const res = await fetch(
+          `/api/public/chapters/${encodeURIComponent(chapter.id)}/pages`,
+          { cache: "no-store" }
+        );
+        if (!res.ok) return [];
+        const payload = (await res.json()) as {
+          pages?: Array<Record<string, unknown>>;
+        };
+        const mapped: MangaPage[] = (payload.pages ?? []).map((row) => {
+          const updatedAt = row.updated_at as string;
+          const v = encodeURIComponent(updatedAt);
+          const driveId = row.drive_file_id as string;
+          return {
+            id: row.id as string,
+            chapterId: row.chapter_id as string,
+            pageOrder: Number(row.page_order),
+            fileName: row.file_name as string,
+            driveFileId: driveId,
+            mimeType: (row.mime_type as string) || "image/webp",
+            width: Number(row.width ?? 1080),
+            height: Number(row.height ?? 1520),
+            fileSizeBytes: Number(row.file_size_bytes ?? 0),
+            previewUrl: `/api/drive/${driveId}?v=${v}`,
+            updatedAt,
+          };
+        });
+        setSessionPages((prev) => ({ ...prev, [chapter.id]: mapped }));
+        return mapped;
+      }
+
       const supabase = createSupabaseBrowserClient();
       const { data, error } = await supabase
         .from("pages")
@@ -454,7 +577,7 @@ export function MangaStoreProvider({
       setSessionPages((prev) => ({ ...prev, [chapter.id]: mapped }));
       return mapped;
     },
-    [isLiveMode, sessionPages]
+    [isLiveMode, isPublicCatalog, sessionPages]
   );
 
   const getGlossaryBySeries = useCallback(
@@ -853,6 +976,7 @@ export function MangaStoreProvider({
     () => ({
       hydrated,
       isLiveMode,
+      isPublicCatalog,
       userEmail,
       userId,
       loadingLive,
@@ -886,6 +1010,7 @@ export function MangaStoreProvider({
     [
       hydrated,
       isLiveMode,
+      isPublicCatalog,
       userEmail,
       userId,
       loadingLive,

@@ -20,7 +20,10 @@ const NAV_ITEMS = [
 
 export function Navbar() {
   const pathname = usePathname();
-  const { isLiveMode, userEmail } = useMangaStore();
+  const { isLiveMode, isPublicCatalog, userEmail } = useMangaStore();
+  const visibleNavItems = isLiveMode
+    ? NAV_ITEMS
+    : NAV_ITEMS.filter((item) => item.href === "/");
 
   return (
     <header className="sticky top-0 z-40 border-b border-[#23293a]/90 bg-[#0b0d12]/85 backdrop-blur-xl">
@@ -41,7 +44,7 @@ export function Navbar() {
           </Link>
 
           <nav className="hidden items-center gap-1 md:flex">
-            {NAV_ITEMS.map((item) => {
+            {visibleNavItems.map((item) => {
               const Icon = item.icon;
               const active =
                 item.href === "/"
@@ -66,53 +69,60 @@ export function Navbar() {
         </div>
 
         <div className="flex items-center gap-2.5">
-          <Link
-            href="/settings"
-            className={`hidden items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition sm:flex ${
-              isLiveMode
-                ? "border-emerald-500/30 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20"
-                : "border-amber-500/25 bg-amber-500/10 text-amber-300 hover:bg-amber-500/15"
-            }`}
-          >
-            <Cloud className="h-3.5 w-3.5" />
-            <span>{isLiveMode ? "Live • Drive 5 TB" : "โหมดพรีวิว"}</span>
-          </Link>
+          {isLiveMode ? (
+            <Link
+              href="/settings"
+              className="hidden items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-3 py-1 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20 sm:flex"
+            >
+              <Cloud className="h-3.5 w-3.5" />
+              <span>Live • Drive 5 TB</span>
+            </Link>
+          ) : (
+            isPublicCatalog && (
+              <span className="hidden items-center gap-1.5 rounded-full border border-sky-500/25 bg-sky-500/10 px-3 py-1 text-xs font-medium text-sky-300 sm:flex">
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>อ่านฟรี • Read-Only</span>
+              </span>
+            )
+          )}
           <Link
             href={isLiveMode ? "/settings" : "/login"}
             className="flex items-center gap-1.5 rounded-lg border border-[#23293a] bg-[#12151e] px-3 py-2 text-xs font-medium text-[#d0d5dd] transition hover:border-[#343d54] hover:text-white"
           >
             <LogIn className="h-3.5 w-3.5" />
             <span className="hidden max-w-[120px] truncate sm:inline">
-              {isLiveMode ? userEmail || "บัญชี" : "เข้าสู่ระบบ"}
+              {isLiveMode ? userEmail || "บัญชี" : "เจ้าของคลัง"}
             </span>
           </Link>
         </div>
       </div>
 
-      {/* Compact mobile nav bar */}
-      <nav className="flex items-center gap-1 border-t border-[#23293a]/70 px-3 py-2 md:hidden">
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active =
-            item.href === "/"
-              ? pathname === "/" || pathname.startsWith("/series")
-              : pathname.startsWith(item.href);
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition ${
-                active
-                  ? "bg-[#181c28] text-white"
-                  : "text-[#98a2b3] hover:text-white"
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{item.label}</span>
-            </Link>
-          );
-        })}
-      </nav>
+      {/* Compact mobile nav bar (only shown when owner has multiple nav items) */}
+      {visibleNavItems.length > 1 && (
+        <nav className="flex items-center gap-1 border-t border-[#23293a]/70 px-3 py-2 md:hidden">
+          {visibleNavItems.map((item) => {
+            const Icon = item.icon;
+            const active =
+              item.href === "/"
+                ? pathname === "/" || pathname.startsWith("/series")
+                : pathname.startsWith(item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition ${
+                  active
+                    ? "bg-[#181c28] text-white"
+                    : "text-[#98a2b3] hover:text-white"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
+        </nav>
+      )}
     </header>
   );
 }

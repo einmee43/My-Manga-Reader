@@ -14,6 +14,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
+import { OwnerGate } from "@/components/OwnerGate";
 import { useMangaStore } from "@/lib/store";
 import { formatBytes } from "@/lib/format";
 
@@ -48,6 +49,8 @@ GOOGLE_REFRESH_TOKEN=your-refresh-token`;
 
 export default function SettingsPage() {
   const {
+    hydrated,
+    isLiveMode,
     rootFolderId,
     setRootFolderId,
     readerSettings,
@@ -92,6 +95,21 @@ export default function SettingsPage() {
     await fetch("/api/auth/logout", { method: "POST" });
     void loadHealth();
   };
+
+  if (!hydrated) {
+    return (
+      <div className="min-h-screen bg-[#0b0d12]">
+        <Navbar />
+        <div className="p-16 text-center text-sm text-[#98a2b3]">
+          กำลังตรวจสอบสิทธิ์...
+        </div>
+      </div>
+    );
+  }
+
+  if (!isLiveMode) {
+    return <OwnerGate title="หน้าตั้งค่าระบบเฉพาะเจ้าของคลัง" />;
+  }
 
   return (
     <div className="min-h-screen bg-[#0b0d12]">

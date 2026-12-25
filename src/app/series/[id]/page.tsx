@@ -239,10 +239,12 @@ function SeriesDetailContent({
                 <span className="rounded-full border border-[#23293a] bg-[#0b0d12]/70 px-2.5 py-0.5 text-xs text-[#d0d5dd]">
                   {READ_MODE_LABELS[series.defaultReadMode]}
                 </span>
-                <span className="inline-flex items-center gap-1 rounded-full border border-[#23293a] bg-[#0b0d12]/70 px-2.5 py-0.5 font-mono text-[11px] text-[#98a2b3]">
-                  <Cloud className="h-3 w-3 text-emerald-400" />
-                  {series.driveFolderId}
-                </span>
+                {isLiveMode && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#23293a] bg-[#0b0d12]/70 px-2.5 py-0.5 font-mono text-[11px] text-[#98a2b3]">
+                    <Cloud className="h-3 w-3 text-emerald-400" />
+                    {series.driveFolderId}
+                  </span>
+                )}
               </div>
 
               <h1 className="mt-3 text-2xl font-bold tracking-tight text-white sm:text-3xl">
@@ -281,21 +283,25 @@ function SeriesDetailContent({
                       : `เริ่มอ่านตอนที่ ${formatChapterNumber(continueChapter.chapterNumber)}`}
                   </Link>
                 )}
-                <Link
-                  href={`/upload?series=${series.id}`}
-                  className="inline-flex items-center gap-2 rounded-xl border border-[#2a3246] bg-[#181c28] px-4 py-2.5 text-sm font-medium text-[#e4e7ec] transition hover:border-[#3c4661]"
-                >
-                  <Upload className="h-4 w-4" />
-                  อัปโหลดตอนใหม่
-                </Link>
-                <button
-                  type="button"
-                  onClick={() => void handleDemoSync()}
-                  className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm font-medium text-emerald-300 transition hover:bg-emerald-500/15"
-                >
-                  <FolderSync className="h-4 w-4" />
-                  Sync จาก Drive
-                </button>
+                {isLiveMode && (
+                  <>
+                    <Link
+                      href={`/upload?series=${series.id}`}
+                      className="inline-flex items-center gap-2 rounded-xl border border-[#2a3246] bg-[#181c28] px-4 py-2.5 text-sm font-medium text-[#e4e7ec] transition hover:border-[#3c4661]"
+                    >
+                      <Upload className="h-4 w-4" />
+                      อัปโหลดตอนใหม่
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => void handleDemoSync()}
+                      className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm font-medium text-emerald-300 transition hover:bg-emerald-500/15"
+                    >
+                      <FolderSync className="h-4 w-4" />
+                      Sync จาก Drive
+                    </button>
+                  </>
+                )}
               </div>
 
               {syncMessage && (
@@ -311,21 +317,15 @@ function SeriesDetailContent({
       {/* Tabs & Content */}
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
         <div className="mb-6 flex items-center gap-2 border-b border-[#23293a]">
-          {(
-            [
-              {
-                key: "chapters",
-                label: `ตอนทั้งหมด (${chapters.length})`,
-              },
-              {
-                key: "glossary",
-                label: `คลังคำศัพท์ (${glossary.length})`,
-              },
-              {
-                key: "edit",
-                label: "ตั้งค่าเรื่อง",
-              },
-            ] as const
+          {(isLiveMode
+            ? ([
+                { key: "chapters", label: `ตอนทั้งหมด (${chapters.length})` },
+                { key: "glossary", label: `คลังคำศัพท์ (${glossary.length})` },
+                { key: "edit", label: "ตั้งค่าเรื่อง" },
+              ] as const)
+            : ([
+                { key: "chapters", label: `ตอนทั้งหมด (${chapters.length})` },
+              ] as const)
           ).map((t) => (
             <button
               key={t.key}
@@ -432,38 +432,40 @@ function SeriesDetailContent({
                         </div>
                       </Link>
 
-                      <div className="flex items-center gap-1.5 self-end sm:self-auto">
-                        <button
-                          type="button"
-                          onClick={() => toggleChapterRead(ch.id)}
-                          title={
-                            ch.isRead ? "ทำเป็นยังไม่อ่าน" : "ทำเป็นอ่านแล้ว"
-                          }
-                          className="rounded-lg border border-[#23293a] bg-[#0b0d12] p-2 text-[#98a2b3] transition hover:text-emerald-300"
-                        >
-                          {ch.isRead ? (
-                            <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                          ) : (
-                            <Circle className="h-4 w-4" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => toggleChapterDraft(ch.id)}
-                          title="สลับสถานะ ร่าง / เผยแพร่"
-                          className="rounded-lg border border-[#23293a] bg-[#0b0d12] px-2.5 py-1.5 text-[11px] font-medium text-[#d0d5dd] transition hover:border-[#343d54]"
-                        >
-                          {ch.isDraft ? "เผยแพร่" : "ซ่อนร่าง"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteChapter(ch.id)}
-                          title="ลบตอน (ตัวอย่าง)"
-                          className="rounded-lg border border-[#23293a] bg-[#0b0d12] p-2 text-[#667085] transition hover:border-red-500/40 hover:text-red-400"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
+                      {isLiveMode && (
+                        <div className="flex items-center gap-1.5 self-end sm:self-auto">
+                          <button
+                            type="button"
+                            onClick={() => toggleChapterRead(ch.id)}
+                            title={
+                              ch.isRead ? "ทำเป็นยังไม่อ่าน" : "ทำเป็นอ่านแล้ว"
+                            }
+                            className="rounded-lg border border-[#23293a] bg-[#0b0d12] p-2 text-[#98a2b3] transition hover:text-emerald-300"
+                          >
+                            {ch.isRead ? (
+                              <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                            ) : (
+                              <Circle className="h-4 w-4" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleChapterDraft(ch.id)}
+                            title="สลับสถานะ ร่าง / เผยแพร่"
+                            className="rounded-lg border border-[#23293a] bg-[#0b0d12] px-2.5 py-1.5 text-[11px] font-medium text-[#d0d5dd] transition hover:border-[#343d54]"
+                          >
+                            {ch.isDraft ? "เผยแพร่" : "ซ่อนร่าง"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteChapter(ch.id)}
+                            title="ลบตอน"
+                            className="rounded-lg border border-[#23293a] bg-[#0b0d12] p-2 text-[#667085] transition hover:border-red-500/40 hover:text-red-400"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
