@@ -69,7 +69,7 @@ export function Navbar() {
             className="hidden items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/15 sm:flex"
           >
             <Cloud className="h-3.5 w-3.5" />
-            <span>Drive 5 TB • Demo</span>
+            <span>Drive 5 TB</span>
           </Link>
           <Link
             href="/login"

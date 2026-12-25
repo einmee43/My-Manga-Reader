@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Check,
@@ -8,16 +8,37 @@ import {
   Copy,
   Database,
   ExternalLink,
+  LogOut,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
 } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import { useMangaStore } from "@/lib/store";
+import { formatBytes } from "@/lib/format";
+
+interface HealthResponse {
+  supabase: {
+    configured: boolean;
+    authenticated: boolean;
+    userEmail: string | null;
+    dbReady: boolean;
+  };
+  drive: {
+    configured: boolean;
+    ok: boolean;
+    email?: string;
+    usedBytes?: number;
+    limitBytes?: number;
+    rootFolderName?: string;
+    error?: string;
+  };
+}
 
 const ENV_TEMPLATE = `# Supabase (Auth + Postgres)
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
-SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
+NEXT_PUBLIC_SUPABASE_ANON_KEY=sb_publishable_...
+SUPABASE_SERVICE_ROLE_KEY=sb_secret_...
 
 # Google Drive API (OAuth2 Refresh Token — 5 TB owner account)
 GOOGLE_DRIVE_ROOT_FOLDER_ID=your-manga-library-folder-id
@@ -37,6 +58,29 @@ export default function SettingsPage() {
   const [folderDraft, setFolderDraft] = useState(rootFolderId);
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  const loadHealth = async () => {
+    setChecking(true);
+    try {
+      const res = await fetch("/api/health", { cache: "no-store" });
+      if (res.ok) {
+        setHealth((await res.json()) as HealthResponse);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      void loadHealth();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, []);
 
   const handleCopyEnv = async () => {
     await navigator.clipboard.writeText(ENV_TEMPLATE);
@@ -44,22 +88,37 @@ export default function SettingsPage() {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleLogout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    void loadHealth();
+  };
+
   return (
     <div className="min-h-screen bg-[#0b0d12]">
       <Navbar />
 
       <main className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">
-            ตั้งค่าระบบ & การเชื่อมต่อ
-          </h1>
-          <p className="mt-1 text-sm text-[#98a2b3]">
-            ตอนนี้ทำงานในโหมดหน้าบ้าน (Demo / localStorage) พร้อมเสียบ Supabase
-            และ Google Drive API ต่อได้ทันที
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-white">
+              ตั้งค่าระบบ & การเชื่อมต่อ
+            </h1>
+            <p className="mt-1 text-sm text-[#98a2b3]">
+              ตรวจสอบสถานะจริงของ Supabase และ Google Drive 5 TB ได้จากหน้านี้
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadHealth()}
+            disabled={checking}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#2a3246] bg-[#12151e] px-3.5 py-2 text-xs font-medium text-[#d0d5dd] hover:bg-[#181c28] disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${checking ? "animate-spin" : ""}`} />
+            เช็กสถานะใหม่
+          </button>
         </div>
 
-        {/* Status cards */}
+        {/* Live status cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="rounded-2xl border border-[#23293a] bg-[#12151e] p-5">
             <div className="flex items-center justify-between">
@@ -72,14 +131,48 @@ export default function SettingsPage() {
                   <p className="text-xs text-[#98a2b3]">Auth + Postgres DB</p>
                 </div>
               </div>
-              <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
-                รอเชื่อม .env
-              </span>
+              {health?.supabase.configured ? (
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+                    health.supabase.authenticated && health.supabase.dbReady
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                      : "border-sky-500/30 bg-sky-500/10 text-sky-300"
+                  }`}
+                >
+                  {health.supabase.authenticated
+                    ? health.supabase.dbReady
+                      ? "เชื่อมต่อครบ"
+                      : "ล็อกอินแล้ว (รอ run SQL)"
+                    : "ตั้งค่าแล้ว (ยังไม่ล็อกอิน)"}
+                </span>
+              ) : (
+                <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
+                  รอเชื่อม .env
+                </span>
+              )}
             </div>
-            <p className="mt-3 text-xs leading-relaxed text-[#98a2b3]">
-              เก็บรายชื่อเรื่อง ตอน หน้า หน้าที่อ่านค้างไว้ และคลังคำศัพท์
-              (ปิด Public Signup + เปิด RLS ทุกตาราง)
-            </p>
+
+            {health?.supabase.authenticated ? (
+              <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-[#0b0d12] px-3 py-2 text-xs">
+                <span className="truncate text-[#d0d5dd]">
+                  {health.supabase.userEmail}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleLogout()}
+                  className="inline-flex shrink-0 items-center gap-1 text-red-300 hover:text-red-200"
+                >
+                  <LogOut className="h-3 w-3" />
+                  ออก
+                </button>
+              </div>
+            ) : (
+              <p className="mt-3 text-xs leading-relaxed text-[#98a2b3]">
+                {health?.supabase.configured
+                  ? "ไปที่หน้า /login เพื่อเข้าสู่ระบบด้วยบัญชีที่สร้างใน Supabase"
+                  : "เก็บรายชื่อเรื่อง ตอน หน้า หน้าที่อ่านค้างไว้ และคลังคำศัพท์"}
+              </p>
+            )}
           </div>
 
           <div className="rounded-2xl border border-[#23293a] bg-[#12151e] p-5">
@@ -95,26 +188,47 @@ export default function SettingsPage() {
                   <p className="text-xs text-[#98a2b3]">OAuth2 Refresh Token</p>
                 </div>
               </div>
-              <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
-                รอเชื่อม .env
-              </span>
+              {health?.drive.ok ? (
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+                  ออนไลน์
+                </span>
+              ) : (
+                <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
+                  {health?.drive.configured ? "เชื่อมต่อไม่ได้" : "รอเชื่อม .env"}
+                </span>
+              )}
             </div>
-            <p className="mt-3 text-xs leading-relaxed text-[#98a2b3]">
-              เก็บรูปทั้งหมดแบบ Private แล้วเสิร์ฟผ่าน API proxy พร้อม{" "}
-              <code className="text-[#d0d5dd]">Cache-Control: immutable</code>{" "}
-              เพื่อประหยัด Vercel Bandwidth
-            </p>
+
+            {health?.drive.ok ? (
+              <div className="mt-3 space-y-1.5 rounded-xl bg-[#0b0d12] px-3 py-2 text-xs text-[#d0d5dd]">
+                <p className="truncate">
+                  โฟลเดอร์:{" "}
+                  <span className="font-semibold text-emerald-300">
+                    /{health.drive.rootFolderName}
+                  </span>
+                </p>
+                <p className="text-[#98a2b3]">
+                  พื้นที่ใช้ไป {formatBytes(health.drive.usedBytes ?? 0)} /{" "}
+                  {formatBytes(health.drive.limitBytes ?? 0)}
+                </p>
+              </div>
+            ) : (
+              <p className="mt-3 text-xs leading-relaxed text-[#98a2b3]">
+                {health?.drive.error ||
+                  "เก็บรูปแบบ Private แล้วเสิร์ฟผ่าน /api/drive/[fileId] พร้อมแคชถาวร"}
+              </p>
+            )}
           </div>
         </div>
 
         {/* Google Drive Root Folder */}
         <section className="rounded-2xl border border-[#23293a] bg-[#12151e] p-6">
           <h2 className="text-base font-bold text-white">
-            Google Drive Root Folder ID
+            Google Drive Root Folder ID (สำหรับหน้าตัวอย่าง)
           </h2>
           <p className="mt-1 text-xs text-[#98a2b3]">
             ใส่ ID ของโฟลเดอร์ <code className="text-white">/MangaLibrary</code>{" "}
-            เพื่อใช้ทดสอบหน้าต่าง Sync
+            — ของจริงระบบจะอ่านจาก <code className="text-white">.env.local</code>
           </p>
           <div className="mt-3 flex flex-col gap-2.5 sm:flex-row">
             <input
@@ -226,9 +340,8 @@ export default function SettingsPage() {
                 หน้า Privacy Policy สำหรับ Google Auth Platform
               </p>
               <p className="text-xs text-[#98a2b3]">
-                หลัง Deploy Vercel แล้ว นำ URL{" "}
-                <code className="text-[#d0d5dd]">/privacy</code> ไปใส่ในหน้า
-                Branding เพื่อกด Publish app ได้เลย
+                พร้อมใช้งานแล้วที่{" "}
+                <code className="text-[#d0d5dd]">/privacy</code>
               </p>
             </div>
           </div>

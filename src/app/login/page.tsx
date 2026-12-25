@@ -3,19 +3,54 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, BookOpen, Lock } from "lucide-react";
+import { ArrowRight, BookOpen, Loader2, Lock } from "lucide-react";
+import {
+  createSupabaseBrowserClient,
+  isSupabaseClientConfigured,
+} from "@/lib/supabase/client";
 
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [notice, setNotice] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setNotice(
-      "โหมดหน้าบ้านยังไม่ต่อ Supabase Auth จริง — กดปุ่ม 'เข้าสู่โหมดพรีวิวคลังเรื่อง' ด้านล่างได้เลยครับ"
-    );
+    setErrorMsg(null);
+
+    if (!isSupabaseClientConfigured()) {
+      setErrorMsg(
+        "ยังไม่ได้ตั้งค่า NEXT_PUBLIC_SUPABASE_URL / ANON_KEY ใน .env.local หรือ Vercel"
+      );
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const supabase = createSupabaseBrowserClient();
+      const { error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+      if (error) {
+        setErrorMsg(
+          error.message === "Invalid login credentials"
+            ? "อีเมลหรือรหัสผ่านไม่ถูกต้อง"
+            : error.message
+        );
+        return;
+      }
+      router.push("/settings");
+      router.refresh();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "ไม่สามารถเข้าสู่ระบบได้"
+      );
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -36,7 +71,7 @@ export default function LoginPage() {
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <div>
             <label className="mb-1.5 block text-xs font-medium text-[#d0d5dd]">
               อีเมล
@@ -44,6 +79,7 @@ export default function LoginPage() {
             <input
               type="email"
               required
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
@@ -57,6 +93,7 @@ export default function LoginPage() {
             <input
               type="password"
               required
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
@@ -64,16 +101,18 @@ export default function LoginPage() {
             />
           </div>
 
-          {notice && (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-amber-200">
-              {notice}
+          {errorMsg && (
+            <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-red-200">
+              {errorMsg}
             </div>
           )}
 
           <button
             type="submit"
-            className="w-full rounded-xl bg-[#f05252] py-2.5 text-sm font-semibold text-white shadow-lg shadow-[#f05252]/20 transition hover:bg-[#e03e3e]"
+            disabled={loading}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#f05252] py-2.5 text-sm font-semibold text-white shadow-lg shadow-[#f05252]/20 transition hover:bg-[#e03e3e] disabled:opacity-60"
           >
+            {loading && <Loader2 className="h-4 w-4 animate-spin" />}
             เข้าสู่ระบบ (Supabase Auth)
           </button>
         </form>
