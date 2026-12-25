@@ -27,6 +27,10 @@ import {
   INITIAL_SERIES,
 } from "@/lib/mock-data";
 import { padChapterFolder, slugifyDriveFolder } from "@/lib/format";
+import {
+  createSupabaseBrowserClient,
+  isSupabaseClientConfigured,
+} from "@/lib/supabase/client";
 
 const STORAGE_KEY = "kuroshelf_manga_store_v1";
 
@@ -52,7 +56,7 @@ const DEFAULT_STATE: PersistedState = {
   progress: INITIAL_PROGRESS,
   glossary: INITIAL_GLOSSARY,
   readerSettings: DEFAULT_READER_SETTINGS,
-  rootFolderId: "1MangaLibrary_Root_DemoID",
+  rootFolderId: "1G2NBw2oEiA8dRcse_5jNqTVAs30Xwa7W",
 };
 
 const COVER_PALETTES: CoverStyle[] = [
@@ -60,15 +64,15 @@ const COVER_PALETTES: CoverStyle[] = [
     primary: "#1f2033",
     secondary: "#0e0f19",
     accent: "#f05252",
-    badgeText: "NEW",
-    jpKanji: "新刊",
+    badgeText: "MANGA",
+    jpKanji: "漫画",
     pattern: "sunburst",
   },
   {
     primary: "#15262e",
     secondary: "#0b1216",
     accent: "#38bdf8",
-    badgeText: "MANGA",
+    badgeText: "SERIES",
     jpKanji: "物語",
     pattern: "grid",
   },
@@ -90,18 +94,41 @@ const COVER_PALETTES: CoverStyle[] = [
   },
 ];
 
+function paletteFromDb(
+  accent?: string | null,
+  kanji?: string | null,
+  badge?: string | null,
+  seed?: string
+): CoverStyle {
+  const hash = (seed ?? "").split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  const base = COVER_PALETTES[hash % COVER_PALETTES.length];
+  return {
+    ...base,
+    accent: accent || base.accent,
+    jpKanji: kanji || base.jpKanji,
+    badgeText: badge || base.badgeText,
+  };
+}
+
 interface MangaStoreContextValue {
   hydrated: boolean;
+  /** True when authenticated with Supabase Auth & reading/writing live DB. */
+  isLiveMode: boolean;
+  userEmail: string | null;
+  userId: string | null;
+  loadingLive: boolean;
   series: Series[];
   chapters: Chapter[];
   progress: ReadingProgress[];
   glossary: GlossaryTerm[];
   readerSettings: ReaderSettings;
   rootFolderId: string;
+  refreshLiveData: () => Promise<void>;
   getSeriesById: (id: string) => Series | undefined;
   getChaptersBySeries: (seriesId: string) => Chapter[];
   getProgressBySeries: (seriesId: string) => ReadingProgress | undefined;
   getPagesByChapter: (chapter: Chapter) => MangaPage[];
+  loadPagesForChapter: (chapter: Chapter) => Promise<MangaPage[]>;
   getGlossaryBySeries: (seriesId: string) => GlossaryTerm[];
   addSeries: (input: {
     title: string;
@@ -119,6 +146,7 @@ interface MangaStoreContextValue {
     chapterNumber: number;
     title: string;
     isDraft: boolean;
+    driveFolderId?: string;
     pages: Array<{
       fileName: string;
       width: number;
@@ -126,8 +154,9 @@ interface MangaStoreContextValue {
       fileSizeBytes: number;
       previewUrl?: string;
       mimeType?: string;
+      driveFileId?: string;
     }>;
-  }) => Chapter;
+  }) => Promise<Chapter>;
   toggleChapterRead: (chapterId: string) => void;
   toggleChapterDraft: (chapterId: string) => void;
   deleteChapter: (chapterId: string) => void;
@@ -153,54 +182,207 @@ export function MangaStoreProvider({
 }) {
   const [state, setState] = useState<PersistedState>(DEFAULT_STATE);
   const [hydrated, setHydrated] = useState(false);
-  // Keep in-memory preview blobs for real images uploaded during this session
+  const [isLiveMode, setIsLiveMode] = useState(false);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [userId, setUserId] = useState<string | null>(null);
+  const [loadingLive, setLoadingLive] = useState(false);
   const [sessionPages, setSessionPages] = useState<Record<string, MangaPage[]>>(
     {}
   );
 
-  useEffect(() => {
-    const timerId = window.setTimeout(() => {
-      try {
-        const raw = window.localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw) as Partial<PersistedState>;
-          setState((prev) => ({
-            series: Array.isArray(parsed.series) ? parsed.series : prev.series,
-            chapters: Array.isArray(parsed.chapters)
-              ? parsed.chapters
-              : prev.chapters,
-            progress: Array.isArray(parsed.progress)
-              ? parsed.progress
-              : prev.progress,
-            glossary: Array.isArray(parsed.glossary)
-              ? parsed.glossary
-              : prev.glossary,
-            readerSettings: parsed.readerSettings
-              ? { ...DEFAULT_READER_SETTINGS, ...parsed.readerSettings }
-              : prev.readerSettings,
-            rootFolderId:
-              typeof parsed.rootFolderId === "string"
-                ? parsed.rootFolderId
-                : prev.rootFolderId,
-          }));
-        }
-      } catch {
-        // Ignore malformed localStorage
-      } finally {
-        setHydrated(true);
+  const loadLiveSnapshot = useCallback(async (uid: string, email: string | null) => {
+    setLoadingLive(true);
+    try {
+      const supabase = createSupabaseBrowserClient();
+      const [seriesRes, chaptersRes, progressRes, glossaryRes] =
+        await Promise.all([
+          supabase
+            .from("series")
+            .select("*")
+            .order("updated_at", { ascending: false }),
+          supabase
+            .from("chapters")
+            .select("*")
+            .order("chapter_number", { ascending: false }),
+          supabase.from("reading_progress").select("*"),
+          supabase
+            .from("glossary_terms")
+            .select("*")
+            .order("created_at", { ascending: false }),
+        ]);
+
+      if (seriesRes.error) {
+        console.warn("Supabase series load warning:", seriesRes.error.message);
+        return;
       }
-    }, 0);
-    return () => window.clearTimeout(timerId);
+
+      const mappedSeries: Series[] = (seriesRes.data ?? []).map((row) => ({
+        id: row.id as string,
+        title: row.title as string,
+        altTitle: (row.alt_title as string) || "",
+        description: (row.description as string) || "",
+        tags: Array.isArray(row.tags) ? (row.tags as string[]) : [],
+        status: (row.status as SeriesStatus) || "ongoing",
+        defaultReadMode: (row.default_read_mode as ReadMode) || "paged_rtl",
+        driveFolderId: row.drive_folder_id as string,
+        coverDriveId: (row.cover_drive_id as string) || "",
+        coverImageUrl: row.cover_drive_id
+          ? `/api/drive/${row.cover_drive_id}`
+          : undefined,
+        coverStyle: paletteFromDb(
+          row.cover_accent as string | null,
+          row.cover_kanji as string | null,
+          row.cover_badge as string | null,
+          row.id as string
+        ),
+        createdAt: row.created_at as string,
+        updatedAt: row.updated_at as string,
+      }));
+
+      const mappedChapters: Chapter[] = (chaptersRes.data ?? []).map((row) => ({
+        id: row.id as string,
+        seriesId: row.series_id as string,
+        chapterNumber: Number(row.chapter_number),
+        title: (row.title as string) || "",
+        driveFolderId: row.drive_folder_id as string,
+        isDraft: Boolean(row.is_draft),
+        isRead: Boolean(row.is_read),
+        pageCount: Number(row.page_count ?? 0),
+        createdAt: row.created_at as string,
+        updatedAt: row.updated_at as string,
+      }));
+
+      const mappedProgress: ReadingProgress[] = (progressRes.data ?? []).map(
+        (row) => ({
+          seriesId: row.series_id as string,
+          chapterId: row.chapter_id as string,
+          pageNumber: Number(row.page_number ?? 1),
+          scrollRatio: Number(row.scroll_ratio ?? 0),
+          updatedAt: row.updated_at as string,
+        })
+      );
+
+      const mappedGlossary: GlossaryTerm[] = (glossaryRes.data ?? []).map(
+        (row) => ({
+          id: row.id as string,
+          seriesId: row.series_id as string,
+          original: row.original as string,
+          thai: row.thai as string,
+          category: (row.category as GlossaryTerm["category"]) || "term",
+          note: (row.note as string) || "",
+        })
+      );
+
+      setIsLiveMode(true);
+      setUserId(uid);
+      setUserEmail(email);
+      setState((prev) => ({
+        ...prev,
+        series: mappedSeries,
+        chapters: mappedChapters,
+        progress: mappedProgress,
+        glossary: mappedGlossary,
+      }));
+    } finally {
+      setLoadingLive(false);
+      setHydrated(true);
+    }
   }, []);
 
+  const refreshLiveData = useCallback(async () => {
+    if (!isSupabaseClientConfigured()) return;
+    const supabase = createSupabaseBrowserClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (user) {
+      await loadLiveSnapshot(user.id, user.email ?? null);
+    }
+  }, [loadLiveSnapshot]);
+
+  // Initial hydration: check Supabase Auth first; fallback cleanly to Demo localStorage
   useEffect(() => {
-    if (!hydrated) return;
+    const timerId = window.setTimeout(() => {
+      void (async () => {
+        if (isSupabaseClientConfigured()) {
+          try {
+            const supabase = createSupabaseBrowserClient();
+            const {
+              data: { user },
+            } = await supabase.auth.getUser();
+            if (user) {
+              await loadLiveSnapshot(user.id, user.email ?? null);
+              return;
+            }
+          } catch {
+            // Fall through to demo mode
+          }
+        }
+
+        try {
+          const raw = window.localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw) as Partial<PersistedState>;
+            setState((prev) => ({
+              series: Array.isArray(parsed.series) ? parsed.series : prev.series,
+              chapters: Array.isArray(parsed.chapters)
+                ? parsed.chapters
+                : prev.chapters,
+              progress: Array.isArray(parsed.progress)
+                ? parsed.progress
+                : prev.progress,
+              glossary: Array.isArray(parsed.glossary)
+                ? parsed.glossary
+                : prev.glossary,
+              readerSettings: parsed.readerSettings
+                ? { ...DEFAULT_READER_SETTINGS, ...parsed.readerSettings }
+                : prev.readerSettings,
+              rootFolderId:
+                typeof parsed.rootFolderId === "string"
+                  ? parsed.rootFolderId
+                  : prev.rootFolderId,
+            }));
+          }
+        } catch {
+          // ignore
+        } finally {
+          setHydrated(true);
+        }
+      })();
+    }, 0);
+
+    return () => window.clearTimeout(timerId);
+  }, [loadLiveSnapshot]);
+
+  // Listen to auth changes (login / logout)
+  useEffect(() => {
+    if (!isSupabaseClientConfigured()) return;
+    const supabase = createSupabaseBrowserClient();
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        void loadLiveSnapshot(session.user.id, session.user.email ?? null);
+      } else if (isLiveMode) {
+        setIsLiveMode(false);
+        setUserId(null);
+        setUserEmail(null);
+        setSessionPages({});
+        setState(DEFAULT_STATE);
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, [isLiveMode, loadLiveSnapshot]);
+
+  // Persist demo state to localStorage ONLY when NOT in live mode
+  useEffect(() => {
+    if (!hydrated || isLiveMode) return;
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
-      // Quota exceeded or disabled storage
+      // ignore
     }
-  }, [state, hydrated]);
+  }, [state, hydrated, isLiveMode]);
 
   const getSeriesById = useCallback(
     (id: string) => state.series.find((s) => s.id === id),
@@ -225,9 +407,54 @@ export function MangaStoreProvider({
       if (sessionPages[chapter.id]) {
         return sessionPages[chapter.id];
       }
+      if (isLiveMode) {
+        return [];
+      }
       return buildDemoPages(chapter);
     },
-    [sessionPages]
+    [sessionPages, isLiveMode]
+  );
+
+  const loadPagesForChapter = useCallback(
+    async (chapter: Chapter): Promise<MangaPage[]> => {
+      if (!isLiveMode) {
+        return sessionPages[chapter.id] ?? buildDemoPages(chapter);
+      }
+      const supabase = createSupabaseBrowserClient();
+      const { data, error } = await supabase
+        .from("pages")
+        .select("*")
+        .eq("chapter_id", chapter.id)
+        .order("page_order", { ascending: true });
+
+      if (error || !data) {
+        return sessionPages[chapter.id] ?? [];
+      }
+
+      const mapped: MangaPage[] = data.map((row) => {
+        const updatedAt = row.updated_at as string;
+        const v = encodeURIComponent(updatedAt);
+        const driveId = row.drive_file_id as string;
+        return {
+          id: row.id as string,
+          chapterId: row.chapter_id as string,
+          pageOrder: Number(row.page_order),
+          fileName: row.file_name as string,
+          driveFileId: driveId,
+          rawDriveFileId: (row.raw_drive_file_id as string) || undefined,
+          mimeType: (row.mime_type as string) || "image/webp",
+          width: Number(row.width ?? 1080),
+          height: Number(row.height ?? 1520),
+          fileSizeBytes: Number(row.file_size_bytes ?? 0),
+          previewUrl: `/api/drive/${driveId}?v=${v}`,
+          updatedAt,
+        };
+      });
+
+      setSessionPages((prev) => ({ ...prev, [chapter.id]: mapped }));
+      return mapped;
+    },
+    [isLiveMode, sessionPages]
   );
 
   const getGlossaryBySeries = useCallback(
@@ -239,65 +466,175 @@ export function MangaStoreProvider({
   const addSeries: MangaStoreContextValue["addSeries"] = useCallback(
     (input) => {
       const now = new Date().toISOString();
-      const id = `${slugifyDriveFolder(input.title)}-${Date.now().toString(36).slice(-4)}`;
+      const slug = slugifyDriveFolder(input.title);
+      const tempId =
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${slug}-${Date.now().toString(36)}`;
       const palette =
         COVER_PALETTES[Math.floor(Math.random() * COVER_PALETTES.length)];
+      const folderId =
+        input.driveFolderId?.trim() || `pending_${slug}_${Date.now().toString(36)}`;
+
       const newSeries: Series = {
-        id,
+        id: tempId,
         title: input.title.trim(),
-        altTitle: input.altTitle.trim() || "Untitled Original",
-        description:
-          input.description.trim() || "ยังไม่มีเรื่องย่อ — กดแก้ไขเพื่อเพิ่มได้",
+        altTitle: input.altTitle.trim() || "",
+        description: input.description.trim() || "",
         tags: input.tags.length > 0 ? input.tags : ["แปลเอง"],
         status: input.status,
         defaultReadMode: input.defaultReadMode,
-        driveFolderId:
-          input.driveFolderId?.trim() || `drive_folder_${id.slice(0, 14)}`,
-        coverDriveId: `cover_${id.slice(0, 12)}`,
+        driveFolderId: folderId,
+        coverDriveId: "",
         coverStyle: palette,
         createdAt: now,
         updatedAt: now,
       };
       setState((prev) => ({ ...prev, series: [newSeries, ...prev.series] }));
+
+      if (isLiveMode && userId) {
+        void (async () => {
+          const supabase = createSupabaseBrowserClient();
+          const { data } = await supabase
+            .from("series")
+            .insert({
+              id: tempId,
+              owner_id: userId,
+              slug,
+              title: newSeries.title,
+              alt_title: newSeries.altTitle,
+              description: newSeries.description,
+              tags: newSeries.tags,
+              status: newSeries.status,
+              default_read_mode: newSeries.defaultReadMode,
+              drive_folder_id: folderId,
+              cover_accent: palette.accent,
+              cover_kanji: palette.jpKanji,
+              cover_badge: palette.badgeText,
+            })
+            .select("id")
+            .single();
+          if (data) await refreshLiveData();
+        })();
+      }
       return newSeries;
     },
-    []
+    [isLiveMode, userId, refreshLiveData]
   );
 
-  const updateSeries = useCallback((id: string, patch: Partial<Series>) => {
-    setState((prev) => ({
-      ...prev,
-      series: prev.series.map((s) =>
-        s.id === id
-          ? { ...s, ...patch, updatedAt: new Date().toISOString() }
-          : s
-      ),
-    }));
-  }, []);
+  const updateSeries = useCallback(
+    (id: string, patch: Partial<Series>) => {
+      setState((prev) => ({
+        ...prev,
+        series: prev.series.map((s) =>
+          s.id === id
+            ? { ...s, ...patch, updatedAt: new Date().toISOString() }
+            : s
+        ),
+      }));
 
-  const deleteSeries = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      series: prev.series.filter((s) => s.id !== id),
-      chapters: prev.chapters.filter((c) => c.seriesId !== id),
-      progress: prev.progress.filter((p) => p.seriesId !== id),
-      glossary: prev.glossary.filter((g) => g.seriesId !== id),
-    }));
-  }, []);
+      if (isLiveMode) {
+        void (async () => {
+          const supabase = createSupabaseBrowserClient();
+          const dbPatch: Record<string, unknown> = {};
+          if (patch.title !== undefined) dbPatch.title = patch.title;
+          if (patch.altTitle !== undefined) dbPatch.alt_title = patch.altTitle;
+          if (patch.description !== undefined)
+            dbPatch.description = patch.description;
+          if (patch.tags !== undefined) dbPatch.tags = patch.tags;
+          if (patch.status !== undefined) dbPatch.status = patch.status;
+          if (patch.defaultReadMode !== undefined)
+            dbPatch.default_read_mode = patch.defaultReadMode;
+          if (patch.driveFolderId !== undefined)
+            dbPatch.drive_folder_id = patch.driveFolderId;
+          await supabase.from("series").update(dbPatch).eq("id", id);
+        })();
+      }
+    },
+    [isLiveMode]
+  );
+
+  const deleteSeries = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        series: prev.series.filter((s) => s.id !== id),
+        chapters: prev.chapters.filter((c) => c.seriesId !== id),
+        progress: prev.progress.filter((p) => p.seriesId !== id),
+        glossary: prev.glossary.filter((g) => g.seriesId !== id),
+      }));
+      if (isLiveMode) {
+        void (async () => {
+          const supabase = createSupabaseBrowserClient();
+          await supabase.from("series").delete().eq("id", id);
+        })();
+      }
+    },
+    [isLiveMode]
+  );
 
   const addChapter: MangaStoreContextValue["addChapter"] = useCallback(
-    (input) => {
+    async (input) => {
       const now = new Date().toISOString();
-      const chapterId = `${input.seriesId}-ch-${String(input.chapterNumber).replace(".", "-")}-${Date.now().toString(36).slice(-3)}`;
+      const chFolderId =
+        input.driveFolderId?.trim() ||
+        `drive_${padChapterFolder(input.chapterNumber)}_${Date.now().toString(36)}`;
+      let chapterId =
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${input.seriesId}-ch-${String(input.chapterNumber).replace(".", "-")}`;
+
+      if (isLiveMode && userId) {
+        const supabase = createSupabaseBrowserClient();
+        const { data: insertedCh, error: chErr } = await supabase
+          .from("chapters")
+          .upsert(
+            {
+              owner_id: userId,
+              series_id: input.seriesId,
+              chapter_number: input.chapterNumber,
+              title: input.title.trim(),
+              drive_folder_id: chFolderId,
+              is_draft: input.isDraft,
+              page_count: input.pages.length,
+            },
+            { onConflict: "series_id,chapter_number" }
+          )
+          .select("id")
+          .single();
+
+        if (!chErr && insertedCh) {
+          chapterId = insertedCh.id as string;
+          const drivePages = input.pages.filter((p) => p.driveFileId);
+          if (drivePages.length > 0) {
+            await supabase.from("pages").upsert(
+              drivePages.map((p, idx) => ({
+                owner_id: userId,
+                chapter_id: chapterId,
+                page_order: idx + 1,
+                file_name: p.fileName,
+                drive_file_id: p.driveFileId,
+                mime_type: p.mimeType || "image/webp",
+                width: p.width || null,
+                height: p.height || null,
+                file_size_bytes: p.fileSizeBytes || null,
+              })),
+              { onConflict: "drive_file_id" }
+            );
+          }
+          await refreshLiveData();
+        }
+      }
+
       const newChapter: Chapter = {
         id: chapterId,
         seriesId: input.seriesId,
         chapterNumber: input.chapterNumber,
         title: input.title.trim(),
-        driveFolderId: `drive_${padChapterFolder(input.chapterNumber)}_${chapterId.slice(-4)}`,
+        driveFolderId: chFolderId,
         isDraft: input.isDraft,
         isRead: false,
-        pageCount: input.pages.length || 4,
+        pageCount: input.pages.length || (isLiveMode ? 0 : 4),
         createdAt: now,
         updatedAt: now,
       };
@@ -308,12 +645,14 @@ export function MangaStoreProvider({
           chapterId,
           pageOrder: idx + 1,
           fileName: p.fileName,
-          driveFileId: `drive_file_${chapterId}_${idx + 1}`,
+          driveFileId: p.driveFileId || `drive_file_${chapterId}_${idx + 1}`,
           mimeType: p.mimeType || "image/webp",
           width: p.width,
           height: p.height,
           fileSizeBytes: p.fileSizeBytes,
-          previewUrl: p.previewUrl,
+          previewUrl: p.driveFileId
+            ? `/api/drive/${p.driveFileId}`
+            : p.previewUrl,
           translatedLines: [
             `หน้าที่ ${idx + 1} (${p.fileName})`,
             "อัปโหลดตัวอย่างพร้อมใช้แล้ว",
@@ -324,46 +663,85 @@ export function MangaStoreProvider({
         setSessionPages((prev) => ({ ...prev, [chapterId]: builtPages }));
       }
 
-      setState((prev) => ({
-        ...prev,
-        chapters: [newChapter, ...prev.chapters],
-        series: prev.series.map((s) =>
-          s.id === input.seriesId ? { ...s, updatedAt: now } : s
-        ),
-      }));
+      if (!isLiveMode) {
+        setState((prev) => ({
+          ...prev,
+          chapters: [newChapter, ...prev.chapters],
+          series: prev.series.map((s) =>
+            s.id === input.seriesId ? { ...s, updatedAt: now } : s
+          ),
+        }));
+      }
 
       return newChapter;
     },
-    []
+    [isLiveMode, userId, refreshLiveData]
   );
 
-  const toggleChapterRead = useCallback((chapterId: string) => {
-    setState((prev) => ({
-      ...prev,
-      chapters: prev.chapters.map((c) =>
-        c.id === chapterId ? { ...c, isRead: !c.isRead } : c
-      ),
-    }));
-  }, []);
+  const toggleChapterRead = useCallback(
+    (chapterId: string) => {
+      const target = state.chapters.find((c) => c.id === chapterId);
+      const nextVal = target ? !target.isRead : true;
+      setState((prev) => ({
+        ...prev,
+        chapters: prev.chapters.map((c) =>
+          c.id === chapterId ? { ...c, isRead: nextVal } : c
+        ),
+      }));
+      if (isLiveMode) {
+        void (async () => {
+          const supabase = createSupabaseBrowserClient();
+          await supabase
+            .from("chapters")
+            .update({ is_read: nextVal })
+            .eq("id", chapterId);
+        })();
+      }
+    },
+    [isLiveMode, state.chapters]
+  );
 
-  const toggleChapterDraft = useCallback((chapterId: string) => {
-    setState((prev) => ({
-      ...prev,
-      chapters: prev.chapters.map((c) =>
-        c.id === chapterId
-          ? { ...c, isDraft: !c.isDraft, updatedAt: new Date().toISOString() }
-          : c
-      ),
-    }));
-  }, []);
+  const toggleChapterDraft = useCallback(
+    (chapterId: string) => {
+      const target = state.chapters.find((c) => c.id === chapterId);
+      const nextVal = target ? !target.isDraft : false;
+      setState((prev) => ({
+        ...prev,
+        chapters: prev.chapters.map((c) =>
+          c.id === chapterId
+            ? { ...c, isDraft: nextVal, updatedAt: new Date().toISOString() }
+            : c
+        ),
+      }));
+      if (isLiveMode) {
+        void (async () => {
+          const supabase = createSupabaseBrowserClient();
+          await supabase
+            .from("chapters")
+            .update({ is_draft: nextVal })
+            .eq("id", chapterId);
+        })();
+      }
+    },
+    [isLiveMode, state.chapters]
+  );
 
-  const deleteChapter = useCallback((chapterId: string) => {
-    setState((prev) => ({
-      ...prev,
-      chapters: prev.chapters.filter((c) => c.id !== chapterId),
-      progress: prev.progress.filter((p) => p.chapterId !== chapterId),
-    }));
-  }, []);
+  const deleteChapter = useCallback(
+    (chapterId: string) => {
+      setState((prev) => ({
+        ...prev,
+        chapters: prev.chapters.filter((c) => c.id !== chapterId),
+        progress: prev.progress.filter((p) => p.chapterId !== chapterId),
+      }));
+      if (isLiveMode) {
+        void (async () => {
+          const supabase = createSupabaseBrowserClient();
+          await supabase.from("chapters").delete().eq("id", chapterId);
+        })();
+      }
+    },
+    [isLiveMode]
+  );
 
   const saveProgress = useCallback(
     (
@@ -378,45 +756,76 @@ export function MangaStoreProvider({
         const updatedProgress = exists
           ? prev.progress.map((p) =>
               p.seriesId === seriesId
-                ? {
-                    seriesId,
-                    chapterId,
-                    pageNumber,
-                    scrollRatio,
-                    updatedAt: now,
-                  }
+                ? { seriesId, chapterId, pageNumber, scrollRatio, updatedAt: now }
                 : p
             )
           : [
-              {
-                seriesId,
-                chapterId,
-                pageNumber,
-                scrollRatio,
-                updatedAt: now,
-              },
+              { seriesId, chapterId, pageNumber, scrollRatio, updatedAt: now },
               ...prev.progress,
             ];
         return { ...prev, progress: updatedProgress };
       });
+
+      if (isLiveMode && userId) {
+        void (async () => {
+          const supabase = createSupabaseBrowserClient();
+          await supabase.from("reading_progress").upsert(
+            {
+              owner_id: userId,
+              series_id: seriesId,
+              chapter_id: chapterId,
+              page_number: pageNumber,
+              scroll_ratio: scrollRatio,
+            },
+            { onConflict: "owner_id,series_id" }
+          );
+        })();
+      }
     },
-    []
+    [isLiveMode, userId]
   );
 
-  const addGlossaryTerm = useCallback((term: Omit<GlossaryTerm, "id">) => {
-    const newTerm: GlossaryTerm = {
-      ...term,
-      id: `gl-${Date.now().toString(36)}`,
-    };
-    setState((prev) => ({ ...prev, glossary: [newTerm, ...prev.glossary] }));
-  }, []);
+  const addGlossaryTerm = useCallback(
+    (term: Omit<GlossaryTerm, "id">) => {
+      const tempId =
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `gl-${Date.now().toString(36)}`;
+      const newTerm: GlossaryTerm = { ...term, id: tempId };
+      setState((prev) => ({ ...prev, glossary: [newTerm, ...prev.glossary] }));
+      if (isLiveMode && userId) {
+        void (async () => {
+          const supabase = createSupabaseBrowserClient();
+          await supabase.from("glossary_terms").insert({
+            id: tempId,
+            owner_id: userId,
+            series_id: term.seriesId,
+            original: term.original,
+            thai: term.thai,
+            category: term.category,
+            note: term.note,
+          });
+        })();
+      }
+    },
+    [isLiveMode, userId]
+  );
 
-  const deleteGlossaryTerm = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      glossary: prev.glossary.filter((t) => t.id !== id),
-    }));
-  }, []);
+  const deleteGlossaryTerm = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        glossary: prev.glossary.filter((t) => t.id !== id),
+      }));
+      if (isLiveMode) {
+        void (async () => {
+          const supabase = createSupabaseBrowserClient();
+          await supabase.from("glossary_terms").delete().eq("id", id);
+        })();
+      }
+    },
+    [isLiveMode]
+  );
 
   const updateReaderSettings = useCallback((patch: Partial<ReaderSettings>) => {
     setState((prev) => ({
@@ -430,6 +839,7 @@ export function MangaStoreProvider({
   }, []);
 
   const resetDemoData = useCallback(() => {
+    if (isLiveMode) return;
     setSessionPages({});
     setState(DEFAULT_STATE);
     try {
@@ -437,21 +847,27 @@ export function MangaStoreProvider({
     } catch {
       // ignore
     }
-  }, []);
+  }, [isLiveMode]);
 
   const value = useMemo<MangaStoreContextValue>(
     () => ({
       hydrated,
+      isLiveMode,
+      userEmail,
+      userId,
+      loadingLive,
       series: state.series,
       chapters: state.chapters,
       progress: state.progress,
       glossary: state.glossary,
       readerSettings: state.readerSettings,
       rootFolderId: state.rootFolderId,
+      refreshLiveData,
       getSeriesById,
       getChaptersBySeries,
       getProgressBySeries,
       getPagesByChapter,
+      loadPagesForChapter,
       getGlossaryBySeries,
       addSeries,
       updateSeries,
@@ -469,11 +885,17 @@ export function MangaStoreProvider({
     }),
     [
       hydrated,
+      isLiveMode,
+      userEmail,
+      userId,
+      loadingLive,
       state,
+      refreshLiveData,
       getSeriesById,
       getChaptersBySeries,
       getProgressBySeries,
       getPagesByChapter,
+      loadPagesForChapter,
       getGlossaryBySeries,
       addSeries,
       updateSeries,

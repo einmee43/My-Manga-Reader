@@ -6,6 +6,7 @@ export interface CompressedPageResult {
   height: number;
   mimeType: string;
   previewUrl: string;
+  blob: Blob;
 }
 
 /**
@@ -62,6 +63,7 @@ export async function compressImageToWebP(
       height,
       mimeType: "image/webp",
       previewUrl,
+      blob,
     };
   } finally {
     URL.revokeObjectURL(objectUrl);

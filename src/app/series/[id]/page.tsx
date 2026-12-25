@@ -39,6 +39,8 @@ function SeriesDetailContent({
   const { id } = use(params);
   const router = useRouter();
   const {
+    isLiveMode,
+    refreshLiveData,
     getSeriesById,
     getChaptersBySeries,
     getProgressBySeries,
@@ -122,13 +124,42 @@ function SeriesDetailContent({
     chapters.find((c) => c.id === progress?.chapterId) ??
     orderedChapters[orderedChapters.length - 1];
 
-  const handleDemoSync = () => {
+  const handleDemoSync = async () => {
+    if (isLiveMode) {
+      setSyncMessage("กำลังสแกนโฟลเดอร์ Google Drive...");
+      const res = await fetch("/api/drive/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          seriesId: series.title,
+          driveFolderId: series.driveFolderId.startsWith("pending_")
+            ? undefined
+            : series.driveFolderId,
+        }),
+      });
+      const data = (await res.json()) as {
+        syncedChapters?: number;
+        syncedPages?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        setSyncMessage(`Sync ไม่สำเร็จ: ${data.error || res.statusText}`);
+      } else {
+        await refreshLiveData();
+        setSyncMessage(
+          `Sync สำเร็จ! เพิ่ม ${data.syncedChapters ?? 0} ตอนใหม่ • อัปเดต ${data.syncedPages ?? 0} หน้า`
+        );
+      }
+      setTimeout(() => setSyncMessage(null), 5000);
+      return;
+    }
+
     const maxNum = chapters.reduce(
       (max, c) => Math.max(max, Math.floor(c.chapterNumber)),
       0
     );
     const nextNum = maxNum + 1;
-    addChapter({
+    await addChapter({
       seriesId: series.id,
       chapterNumber: nextNum,
       title: `ตอนใหม่ที่ Sync จาก Drive`,
@@ -259,7 +290,7 @@ function SeriesDetailContent({
                 </Link>
                 <button
                   type="button"
-                  onClick={handleDemoSync}
+                  onClick={() => void handleDemoSync()}
                   className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm font-medium text-emerald-300 transition hover:bg-emerald-500/15"
                 >
                   <FolderSync className="h-4 w-4" />

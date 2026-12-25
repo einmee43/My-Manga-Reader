@@ -22,6 +22,8 @@ export interface Series {
   driveFolderId: string;
   coverDriveId: string;
   coverStyle: CoverStyle;
+  /** Real drive cover URL via /api/drive/[fileId] when synced in live mode. */
+  coverImageUrl?: string;
   updatedAt: string;
   createdAt: string;
 }

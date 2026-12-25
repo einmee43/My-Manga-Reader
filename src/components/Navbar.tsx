@@ -10,6 +10,7 @@ import {
   Settings,
   Upload,
 } from "lucide-react";
+import { useMangaStore } from "@/lib/store";
 
 const NAV_ITEMS = [
   { href: "/", label: "คลังเรื่อง", icon: Library },
@@ -19,6 +20,7 @@ const NAV_ITEMS = [
 
 export function Navbar() {
   const pathname = usePathname();
+  const { isLiveMode, userEmail } = useMangaStore();
 
   return (
     <header className="sticky top-0 z-40 border-b border-[#23293a]/90 bg-[#0b0d12]/85 backdrop-blur-xl">
@@ -66,17 +68,23 @@ export function Navbar() {
         <div className="flex items-center gap-2.5">
           <Link
             href="/settings"
-            className="hidden items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/15 sm:flex"
+            className={`hidden items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition sm:flex ${
+              isLiveMode
+                ? "border-emerald-500/30 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20"
+                : "border-amber-500/25 bg-amber-500/10 text-amber-300 hover:bg-amber-500/15"
+            }`}
           >
             <Cloud className="h-3.5 w-3.5" />
-            <span>Drive 5 TB</span>
+            <span>{isLiveMode ? "Live • Drive 5 TB" : "โหมดพรีวิว"}</span>
           </Link>
           <Link
-            href="/login"
+            href={isLiveMode ? "/settings" : "/login"}
             className="flex items-center gap-1.5 rounded-lg border border-[#23293a] bg-[#12151e] px-3 py-2 text-xs font-medium text-[#d0d5dd] transition hover:border-[#343d54] hover:text-white"
           >
             <LogIn className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">เข้าสู่ระบบ</span>
+            <span className="hidden max-w-[120px] truncate sm:inline">
+              {isLiveMode ? userEmail || "บัญชี" : "เข้าสู่ระบบ"}
+            </span>
           </Link>
         </div>
       </div>

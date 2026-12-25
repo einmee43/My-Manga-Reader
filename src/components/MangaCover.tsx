@@ -3,7 +3,7 @@
 import type { Series } from "@/types/manga";
 
 interface MangaCoverProps {
-  series: Pick<Series, "title" | "altTitle" | "coverStyle">;
+  series: Pick<Series, "title" | "altTitle" | "coverStyle" | "coverImageUrl">;
   className?: string;
   compact?: boolean;
 }
@@ -15,6 +15,31 @@ export function MangaCover({
 }: MangaCoverProps) {
   const { primary, secondary, accent, badgeText, jpKanji, pattern } =
     series.coverStyle;
+
+  if (series.coverImageUrl) {
+    return (
+      <div
+        className={`relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-white/10 bg-[#12151e] select-none ${className}`}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={series.coverImageUrl}
+          alt={series.title}
+          className="h-full w-full object-cover"
+          loading="lazy"
+        />
+        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent p-3 pt-10">
+          <p
+            className={`line-clamp-2 font-bold leading-snug text-white drop-shadow ${
+              compact ? "text-xs" : "text-sm"
+            }`}
+          >
+            {series.title}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

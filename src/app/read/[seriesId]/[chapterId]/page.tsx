@@ -28,9 +28,11 @@ function ReaderContent({
   const router = useRouter();
   const searchParams = useSearchParams();
   const {
+    isLiveMode,
     getSeriesById,
     getChaptersBySeries,
     getPagesByChapter,
+    loadPagesForChapter,
     saveProgress,
     readerSettings,
     updateReaderSettings,
@@ -56,6 +58,23 @@ function ReaderContent({
     () => (chapter ? getPagesByChapter(chapter) : []),
     [chapter, getPagesByChapter]
   );
+
+  const [loadingPages, setLoadingPages] = useState(false);
+
+  useEffect(() => {
+    if (!isLiveMode || !chapter || pages.length > 0) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setLoadingPages(true);
+      void loadPagesForChapter(chapter).finally(() => {
+        if (active) setLoadingPages(false);
+      });
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [isLiveMode, chapter, pages.length, loadPagesForChapter]);
 
   const initialPage = Math.min(
     Math.max(1, Number(searchParams.get("page")) || 1),
@@ -356,7 +375,15 @@ function ReaderContent({
           readMode === "vertical" ? "" : "justify-center"
         }`}
       >
-        {readMode === "vertical" ? (
+        {loadingPages ? (
+          <div className="py-28 text-center text-sm text-[#98a2b3]">
+            กำลังโหลดหน้าจาก Google Drive...
+          </div>
+        ) : pages.length === 0 ? (
+          <div className="py-28 text-center text-sm text-[#98a2b3]">
+            ยังไม่มีไฟล์รูปในตอนนี้
+          </div>
+        ) : readMode === "vertical" ? (
           <div
             className="flex w-full flex-col items-center"
             style={{ maxWidth: `${widthPx}px`, gap: `${gapPx}px` }}

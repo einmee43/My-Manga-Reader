@@ -42,7 +42,7 @@ export default function LoginPage() {
         );
         return;
       }
-      router.push("/settings");
+      router.push("/");
       router.refresh();
     } catch (err) {
       setErrorMsg(

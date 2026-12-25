@@ -26,7 +26,8 @@ import {
 function UploadWorkspaceContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { series, rootFolderId, addChapter } = useMangaStore();
+  const { series, rootFolderId, addChapter, isLiveMode, refreshLiveData } =
+    useMangaStore();
 
   const initialTab = searchParams.get("tab") === "sync" ? "sync" : "upload";
   const initialSeriesId = searchParams.get("series") || series[0]?.id || "";
@@ -83,6 +84,7 @@ function UploadWorkspaceContent() {
             height: 0,
             mimeType: file.type || "image/jpeg",
             previewUrl: URL.createObjectURL(file),
+            blob: file,
           });
         }
       }
@@ -122,8 +124,11 @@ function UploadWorkspaceContent() {
       ? Math.max(0, Math.round((1 - totalCompressed / totalOriginal) * 100))
       : 0;
 
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+
   const handleSubmitUpload = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg(null);
     const num = Number(chapterNumber);
     if (!selectedSeries || Number.isNaN(num) || num < 0) {
       setErrorMsg("กรุณาเลือกเรื่องและใส่เลขตอนที่ถูกต้อง");
@@ -131,64 +136,177 @@ function UploadWorkspaceContent() {
     }
 
     setUploading(true);
-    setUploadProgress(15);
-    await new Promise((r) => setTimeout(r, 260));
-    setUploadProgress(52);
-    await new Promise((r) => setTimeout(r, 260));
-    setUploadProgress(88);
-    await new Promise((r) => setTimeout(r, 220));
-    setUploadProgress(100);
+    setUploadProgress(5);
 
-    const created = addChapter({
-      seriesId: selectedSeries.id,
-      chapterNumber: num,
-      title,
-      isDraft,
-      pages: pages.map((p) => ({
-        fileName: p.fileName,
-        width: p.width || 1080,
-        height: p.height || 1520,
-        fileSizeBytes: p.compressedSize,
-        previewUrl: p.previewUrl,
-        mimeType: p.mimeType,
-      })),
-    });
+    try {
+      if (isLiveMode && pages.length > 0) {
+        let seriesFolderId = selectedSeries.driveFolderId.startsWith("pending_")
+          ? undefined
+          : selectedSeries.driveFolderId;
+        let chapterFolderId: string | undefined;
+        const uploadedPages: Array<{
+          fileName: string;
+          width: number;
+          height: number;
+          fileSizeBytes: number;
+          mimeType: string;
+          driveFileId: string;
+        }> = [];
 
-    setUploading(false);
-    router.push(`/read/${selectedSeries.id}/${created.id}`);
+        for (let i = 0; i < pages.length; i++) {
+          const p = pages[i];
+          const paddedName = `${String(i + 1).padStart(3, "0")}.webp`;
+          const sessRes = await fetch("/api/drive/upload-session", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              seriesFolderId,
+              seriesTitle: selectedSeries.title,
+              chapterFolderId,
+              chapterNumber: num,
+              fileName: paddedName,
+              mimeType: p.mimeType,
+              fileSize: p.blob.size,
+            }),
+          });
+          const sess = (await sessRes.json()) as {
+            uploadUrl?: string;
+            seriesFolderId?: string;
+            chapterFolderId?: string;
+            error?: string;
+          };
+          if (!sessRes.ok || !sess.uploadUrl) {
+            throw new Error(sess.error || "สร้าง Resumable Upload URL ไม่สำเร็จ");
+          }
+
+          seriesFolderId = sess.seriesFolderId;
+          chapterFolderId = sess.chapterFolderId;
+
+          const putRes = await fetch(sess.uploadUrl, {
+            method: "PUT",
+            headers: { "Content-Type": p.mimeType },
+            body: p.blob,
+          });
+          if (!putRes.ok) {
+            throw new Error(`อัปโหลดหน้า ${i + 1} ขึ้น Google Drive ไม่สำเร็จ`);
+          }
+          const uploadedFile = (await putRes.json()) as { id?: string };
+          if (!uploadedFile.id) {
+            throw new Error(`Google Drive ไม่คืน fileId สำหรับหน้า ${i + 1}`);
+          }
+
+          uploadedPages.push({
+            fileName: paddedName,
+            width: p.width || 1080,
+            height: p.height || 1520,
+            fileSizeBytes: p.compressedSize,
+            mimeType: p.mimeType,
+            driveFileId: uploadedFile.id,
+          });
+
+          setUploadProgress(Math.round(((i + 1) / pages.length) * 95));
+        }
+
+        const created = await addChapter({
+          seriesId: selectedSeries.id,
+          chapterNumber: num,
+          title,
+          isDraft,
+          driveFolderId: chapterFolderId,
+          pages: uploadedPages,
+        });
+        setUploadProgress(100);
+        router.push(`/read/${selectedSeries.id}/${created.id}`);
+        return;
+      }
+
+      // Demo / Preview mode
+      await new Promise((r) => setTimeout(r, 220));
+      setUploadProgress(55);
+      await new Promise((r) => setTimeout(r, 220));
+      setUploadProgress(100);
+
+      const created = await addChapter({
+        seriesId: selectedSeries.id,
+        chapterNumber: num,
+        title,
+        isDraft,
+        pages: pages.map((p) => ({
+          fileName: p.fileName,
+          width: p.width || 1080,
+          height: p.height || 1520,
+          fileSizeBytes: p.compressedSize,
+          previewUrl: p.previewUrl,
+          mimeType: p.mimeType,
+        })),
+      });
+      router.push(`/read/${selectedSeries.id}/${created.id}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "อัปโหลดตอนไม่สำเร็จ");
+    } finally {
+      setUploading(false);
+    }
   };
 
   const handleScanDrive = async () => {
     setScanning(true);
-    await new Promise((r) => setTimeout(r, 700));
-    setScanning(false);
-    const sampleA = series[0];
-    const sampleB = series[1];
-    setSyncResult(
-      [
-        sampleA
-          ? {
-              seriesId: sampleA.id,
-              seriesTitle: sampleA.title,
-              folder: "ch_0013",
-              pages: 6,
-            }
-          : null,
-        sampleB
-          ? {
-              seriesId: sampleB.id,
-              seriesTitle: sampleB.title,
-              folder: "ch_0009",
-              pages: 5,
-            }
-          : null,
-      ].filter((x): x is NonNullable<typeof x> => x !== null)
-    );
+    setSyncNotice(null);
+    setErrorMsg(null);
+    try {
+      if (isLiveMode) {
+        const res = await fetch("/api/drive/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        const data = (await res.json()) as {
+          syncedSeries?: number;
+          syncedChapters?: number;
+          syncedPages?: number;
+          error?: string;
+        };
+        if (!res.ok) {
+          setErrorMsg(data.error || "Sync จาก Google Drive ไม่สำเร็จ");
+          return;
+        }
+        await refreshLiveData();
+        setSyncNotice(
+          `Sync จริงสำเร็จ! พบเรื่องใหม่ ${data.syncedSeries ?? 0} • ตอนใหม่ ${data.syncedChapters ?? 0} • อัปเดตรูป ${data.syncedPages ?? 0} หน้า`
+        );
+        return;
+      }
+
+      await new Promise((r) => setTimeout(r, 600));
+      const sampleA = series[0];
+      const sampleB = series[1];
+      setSyncResult(
+        [
+          sampleA
+            ? {
+                seriesId: sampleA.id,
+                seriesTitle: sampleA.title,
+                folder: "ch_0013",
+                pages: 6,
+              }
+            : null,
+          sampleB
+            ? {
+                seriesId: sampleB.id,
+                seriesTitle: sampleB.title,
+                folder: "ch_0009",
+                pages: 5,
+              }
+            : null,
+        ].filter((x): x is NonNullable<typeof x> => x !== null)
+      );
+    } finally {
+      setScanning(false);
+    }
   };
 
-  const handleImportSynced = (item: (typeof syncResult)[number]) => {
+  const handleImportSynced = async (item: (typeof syncResult)[number]) => {
     const chNum = Number(item.folder.replace("ch_", ""));
-    addChapter({
+    await addChapter({
       seriesId: item.seriesId,
       chapterNumber: chNum,
       title: `Sync จากโฟลเดอร์ ${item.folder}`,
@@ -569,9 +687,20 @@ function UploadWorkspaceContent() {
                   ) : (
                     <FolderSync className="h-4 w-4" />
                   )}
-                  สแกนหาตอนใหม่ (Demo)
+                  {isLiveMode ? "สแกนและ Sync จาก Drive จริง" : "สแกนหาตอนใหม่ (Demo)"}
                 </button>
               </div>
+
+              {syncNotice && (
+                <div className="mt-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">
+                  {syncNotice}
+                </div>
+              )}
+              {errorMsg && (
+                <div className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-200">
+                  {errorMsg}
+                </div>
+              )}
 
               <pre className="mt-5 overflow-x-auto rounded-xl border border-[#23293a] bg-[#0b0d12] p-4 font-mono text-xs leading-relaxed text-[#d0d5dd]">
 {`/MangaLibrary/
@@ -615,7 +744,7 @@ function UploadWorkspaceContent() {
                         </Link>
                         <button
                           type="button"
-                          onClick={() => handleImportSynced(item)}
+                          onClick={() => void handleImportSynced(item)}
                           className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#06120c] hover:bg-emerald-400"
                         >
                           นำเข้า
