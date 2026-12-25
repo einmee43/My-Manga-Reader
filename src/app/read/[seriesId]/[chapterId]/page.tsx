@@ -1,14 +1,25 @@
 "use client";
 
-import { Suspense, use, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Suspense,
+  use,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
+  ArrowUp,
   ChevronLeft,
   ChevronRight,
   Columns2,
   Languages,
+  Maximize2,
+  Minimize2,
   ScrollText,
   SlidersHorizontal,
   X,
@@ -28,6 +39,7 @@ function ReaderContent({
   const router = useRouter();
   const searchParams = useSearchParams();
   const {
+    hydrated,
     isLiveMode,
     isPublicCatalog,
     getSeriesById,
@@ -60,6 +72,11 @@ function ReaderContent({
     [chapter, getPagesByChapter]
   );
 
+  const hasRawPages = useMemo(
+    () => pages.some((p) => Boolean(p.rawDriveFileId) || Boolean(p.rawLines)),
+    [pages]
+  );
+
   const [loadingPages, setLoadingPages] = useState(false);
 
   useEffect(() => {
@@ -79,18 +96,30 @@ function ReaderContent({
 
   const initialPage = Math.min(
     Math.max(1, Number(searchParams.get("page")) || 1),
-    Math.max(1, pages.length)
+    Math.max(1, pages.length || 1)
   );
 
   const [readMode, setReadMode] = useState<ReadMode>(
     series?.defaultReadMode ?? "vertical"
   );
   const [currentPage, setCurrentPage] = useState<number>(initialPage);
+  const [scrollPct, setScrollPct] = useState(0);
   const [showHud, setShowHud] = useState(true);
   const [showSettings, setShowSettings] = useState(false);
   const [showRaw, setShowRaw] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [widthPx, setWidthPx] = useState(readerSettings.defaultWidth);
   const [gapPx, setGapPx] = useState(readerSettings.verticalGap);
+  const lastScrollY = useRef(0);
+
+  // Sync default read mode when series loads asynchronously
+  useEffect(() => {
+    if (!series) return;
+    const timer = window.setTimeout(() => {
+      setReadMode(series.defaultReadMode);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [series]);
 
   // Save reading progress whenever chapter or page changes
   useEffect(() => {
@@ -99,9 +128,23 @@ function ReaderContent({
     saveProgress(series.id, chapter.id, currentPage, ratio);
   }, [series, chapter, currentPage, pages.length, saveProgress]);
 
+  const toggleFullscreen = useCallback(() => {
+    if (!document.fullscreenElement) {
+      void document.documentElement.requestFullscreen().catch(() => {});
+    } else {
+      void document.exitFullscreen().catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFs);
+    return () => document.removeEventListener("fullscreenchange", onFs);
+  }, []);
+
   const goNextPage = useCallback(() => {
     if (readMode === "vertical") {
-      window.scrollBy({ top: window.innerHeight * 0.8, behavior: "smooth" });
+      window.scrollBy({ top: window.innerHeight * 0.85, behavior: "smooth" });
       return;
     }
     if (currentPage < pages.length) {
@@ -114,7 +157,7 @@ function ReaderContent({
 
   const goPrevPage = useCallback(() => {
     if (readMode === "vertical") {
-      window.scrollBy({ top: -window.innerHeight * 0.8, behavior: "smooth" });
+      window.scrollBy({ top: -window.innerHeight * 0.85, behavior: "smooth" });
       return;
     }
     if (currentPage > 1) {
@@ -144,35 +187,56 @@ function ReaderContent({
       } else if (e.key === " ") {
         e.preventDefault();
         goNextPage();
-      } else if (e.key.toLowerCase() === "r") {
+      } else if (e.key.toLowerCase() === "r" && hasRawPages) {
         setShowRaw((v) => !v);
       } else if (e.key.toLowerCase() === "h") {
         setShowHud((v) => !v);
+      } else if (e.key.toLowerCase() === "f") {
+        toggleFullscreen();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [readMode, goNextPage, goPrevPage]);
+  }, [readMode, hasRawPages, goNextPage, goPrevPage, toggleFullscreen]);
 
-  // Track visible page in vertical scroll mode
+  // Track visible page + smart auto-hide HUD on scroll down in vertical mode
   useEffect(() => {
     if (readMode !== "vertical" || pages.length === 0) return;
     const onScroll = () => {
-      const scrollY = window.scrollY + window.innerHeight * 0.35;
+      const y = window.scrollY;
       const docHeight = Math.max(
         1,
         document.documentElement.scrollHeight - window.innerHeight
       );
-      const ratio = Math.min(1, Math.max(0, window.scrollY / docHeight));
-      const estimatedPage = Math.min(
-        pages.length,
-        Math.max(1, Math.ceil(ratio * pages.length))
+      const ratio = Math.min(1, Math.max(0, y / docHeight));
+      setScrollPct(Math.round(ratio * 100));
+      setCurrentPage(
+        Math.min(pages.length, Math.max(1, Math.ceil(ratio * pages.length)))
       );
-      if (scrollY > 0) setCurrentPage(estimatedPage);
+
+      // Auto-hide HUD while scrolling down past top; show when scrolling up or near bottom
+      const delta = y - lastScrollY.current;
+      if (y < 80 || ratio > 0.96) {
+        setShowHud(true);
+      } else if (delta > 18) {
+        setShowHud(false);
+        setShowSettings(false);
+      } else if (delta < -14) {
+        setShowHud(true);
+      }
+      lastScrollY.current = y;
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, [readMode, pages.length]);
+
+  if (!hydrated) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#06070a] text-sm text-[#98a2b3]">
+        กำลังเตรียมหน้าอ่าน...
+      </div>
+    );
+  }
 
   if (!series || !chapter) {
     return (
@@ -190,6 +254,12 @@ function ReaderContent({
   }
 
   const activePage = pages[currentPage - 1] ?? pages[0];
+  const progressBarPct =
+    readMode === "vertical"
+      ? scrollPct
+      : pages.length > 0
+      ? Math.round((currentPage / pages.length) * 100)
+      : 0;
 
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (readMode === "vertical") {
@@ -211,9 +281,17 @@ function ReaderContent({
 
   return (
     <div className="relative min-h-screen bg-[#06070a] text-white">
+      {/* Permanent thin top progress hairline */}
+      <div className="pointer-events-none fixed inset-x-0 top-0 z-50 h-[3px] bg-white/[0.06]">
+        <div
+          className="h-full bg-gradient-to-r from-[#f05252] to-[#ff7b7b] transition-all duration-150"
+          style={{ width: `${progressBarPct}%` }}
+        />
+      </div>
+
       {/* Top Floating HUD */}
       <header
-        className={`fixed inset-x-0 top-0 z-40 border-b border-white/10 bg-[#0b0d12]/90 backdrop-blur-xl transition-transform duration-200 ${
+        className={`fixed inset-x-0 top-0 z-40 border-b border-white/10 bg-[#0a0c12]/88 backdrop-blur-xl transition-transform duration-200 ${
           showHud ? "translate-y-0" : "-translate-y-full"
         }`}
       >
@@ -221,7 +299,7 @@ function ReaderContent({
           <div className="flex min-w-0 items-center gap-2">
             <Link
               href={`/series/${series.id}`}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#d0d5dd] transition hover:bg-white/10 hover:text-white"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#d0d5dd] transition hover:bg-white/10 hover:text-white"
               aria-label="กลับหน้ารายการตอน"
             >
               <ArrowLeft className="h-4 w-4" />
@@ -232,34 +310,52 @@ function ReaderContent({
               </p>
               <p className="truncate text-[11px] text-[#98a2b3]">
                 ตอนที่ {formatChapterNumber(chapter.chapterNumber)}
-                {chapter.title ? ` — ${chapter.title}` : ""}
+                {chapter.title &&
+                chapter.title !== `ตอนที่ ${formatChapterNumber(chapter.chapterNumber)}`
+                  ? ` — ${chapter.title}`
+                  : ""}
               </p>
             </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {/* Raw / Translated toggle */}
+            {hasRawPages && (
+              <button
+                type="button"
+                onClick={() => setShowRaw((v) => !v)}
+                title="สลับเทียบต้นฉบับ RAW (กด R)"
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+                  showRaw
+                    ? "border-amber-400/50 bg-amber-500/20 text-amber-200"
+                    : "border-white/10 bg-white/5 text-[#d0d5dd] hover:bg-white/10"
+                }`}
+              >
+                <Languages className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">
+                  {showRaw ? "ต้นฉบับ RAW" : "แปลไทย TH"}
+                </span>
+                <span className="sm:hidden">{showRaw ? "RAW" : "TH"}</span>
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={() => setShowRaw((v) => !v)}
-              title="สลับเทียบต้นฉบับ RAW (กดคีย์ R)"
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
-                showRaw
-                  ? "border-amber-400/50 bg-amber-500/20 text-amber-200"
-                  : "border-white/10 bg-white/5 text-[#d0d5dd] hover:bg-white/10"
-              }`}
+              onClick={toggleFullscreen}
+              title="เต็มหน้าจอ (กด F)"
+              className="hidden h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-[#d0d5dd] transition hover:bg-white/10 sm:flex"
+              aria-label="เต็มหน้าจอ"
             >
-              <Languages className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">
-                {showRaw ? "ต้นฉบับ RAW" : "แปลไทย TH"}
-              </span>
-              <span className="sm:hidden">{showRaw ? "RAW" : "TH"}</span>
+              {isFullscreen ? (
+                <Minimize2 className="h-4 w-4" />
+              ) : (
+                <Maximize2 className="h-4 w-4" />
+              )}
             </button>
 
             <button
               type="button"
               onClick={() => setShowSettings((v) => !v)}
-              className={`flex h-9 w-9 items-center justify-center rounded-lg border transition ${
+              className={`flex h-9 w-9 items-center justify-center rounded-xl border transition ${
                 showSettings
                   ? "border-[#f05252] bg-[#f05252]/20 text-white"
                   : "border-white/10 bg-white/5 text-[#d0d5dd] hover:bg-white/10"
@@ -274,13 +370,13 @@ function ReaderContent({
 
       {/* Settings Drawer */}
       {showSettings && (
-        <div className="fixed right-3 top-16 z-50 w-72 rounded-2xl border border-[#2a3246] bg-[#12151e]/95 p-4 shadow-2xl backdrop-blur-xl sm:right-5">
+        <div className="fixed right-3 top-16 z-50 w-72 rounded-2xl border border-white/15 bg-[#10131c]/95 p-4 shadow-2xl backdrop-blur-xl sm:right-5">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-sm font-bold text-white">ตั้งค่าหน้าอ่าน</h2>
             <button
               type="button"
               onClick={() => setShowSettings(false)}
-              className="rounded p-1 text-[#98a2b3] hover:text-white"
+              className="rounded-lg p-1 text-[#98a2b3] hover:bg-white/10 hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
@@ -305,8 +401,8 @@ function ReaderContent({
                       onClick={() => setReadMode(m.key)}
                       className={`flex flex-col items-center gap-1 rounded-xl border py-2 text-[11px] font-medium transition ${
                         readMode === m.key
-                          ? "border-[#f05252] bg-[#f05252]/15 text-white"
-                          : "border-[#23293a] bg-[#0b0d12] text-[#98a2b3] hover:text-white"
+                          ? "border-[#f05252] bg-[#f05252]/18 text-white"
+                          : "border-white/10 bg-[#08090e] text-[#98a2b3] hover:text-white"
                       }`}
                     >
                       <Icon className="h-3.5 w-3.5" />
@@ -359,11 +455,11 @@ function ReaderContent({
               </div>
             )}
 
-            <p className="rounded-lg bg-[#0b0d12] px-2.5 py-2 text-[11px] leading-relaxed text-[#98a2b3]">
+            <p className="rounded-xl bg-[#08090e] px-3 py-2 text-[11px] leading-relaxed text-[#98a2b3]">
               คีย์ลัด: <span className="font-mono text-white">← / →</span>{" "}
               เปลี่ยนหน้า • <span className="font-mono text-white">Space</span>{" "}
-              เลื่อนต่อ • <span className="font-mono text-white">R</span> เทียบ
-              RAW • <span className="font-mono text-white">H</span> ซ่อนเมนู
+              เลื่อน • <span className="font-mono text-white">F</span> เต็มจอ •{" "}
+              <span className="font-mono text-white">H</span> ซ่อนเมนู
             </p>
           </div>
         </div>
@@ -372,13 +468,17 @@ function ReaderContent({
       {/* Main Reader Canvas */}
       <main
         onClick={handleStageClick}
-        className={`mx-auto flex min-h-screen cursor-pointer flex-col items-center px-0 pb-24 pt-14 sm:px-4 ${
+        className={`mx-auto flex min-h-screen cursor-pointer flex-col items-center px-0 pb-28 pt-14 sm:px-4 ${
           readMode === "vertical" ? "" : "justify-center"
         }`}
       >
         {loadingPages ? (
-          <div className="py-28 text-center text-sm text-[#98a2b3]">
-            กำลังโหลดหน้าจาก Google Drive...
+          <div
+            className="w-full space-y-3 py-6"
+            style={{ maxWidth: `${widthPx}px` }}
+          >
+            <div className="skeleton aspect-[2/3] w-full rounded-xl" />
+            <div className="skeleton aspect-[2/3] w-full rounded-xl" />
           </div>
         ) : pages.length === 0 ? (
           <div className="py-28 text-center text-sm text-[#98a2b3]">
@@ -399,22 +499,30 @@ function ReaderContent({
               />
             ))}
 
-            {/* End of chapter footer */}
+            {/* End-of-chapter Navigation Card */}
             <div
               onClick={(e) => e.stopPropagation()}
-              className="mt-8 w-full rounded-2xl border border-[#23293a] bg-[#12151e] p-6 text-center"
+              className="mx-3 mt-10 w-[calc(100%-1.5rem)] rounded-3xl border border-white/10 bg-[#10131c] p-6 text-center shadow-2xl sm:mx-0 sm:w-full"
             >
-              <p className="text-xs text-[#98a2b3]">
+              <p className="text-xs font-medium uppercase tracking-widest text-[#98a2b3]">
                 จบตอนที่ {formatChapterNumber(chapter.chapterNumber)}
               </p>
-              <p className="mt-1 text-base font-bold text-white">
-                {chapter.title || series.title}
+              <p className="mt-1.5 text-lg font-bold text-white">
+                {series.title}
               </p>
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.05] px-4 py-2.5 text-sm font-medium text-[#cbd5e1] hover:bg-white/10"
+                >
+                  <ArrowUp className="h-4 w-4" />
+                  ขึ้นบนสุด
+                </button>
                 {prevChapter && (
                   <Link
                     href={`/read/${series.id}/${prevChapter.id}`}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#2a3246] bg-[#181c28] px-4 py-2.5 text-sm font-medium text-[#e4e7ec]"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.07] px-4 py-2.5 text-sm font-medium text-white hover:bg-white/[0.12]"
                   >
                     <ChevronLeft className="h-4 w-4" />
                     ตอนที่ {formatChapterNumber(prevChapter.chapterNumber)}
@@ -423,15 +531,16 @@ function ReaderContent({
                 {nextChapter ? (
                   <Link
                     href={`/read/${series.id}/${nextChapter.id}`}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#f05252] px-5 py-2.5 text-sm font-semibold text-white"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#f05252] px-6 py-2.5 text-sm font-semibold text-white shadow-lg shadow-[#f05252]/30 hover:bg-[#e03e3e]"
                   >
-                    ตอนถัดไป ({formatChapterNumber(nextChapter.chapterNumber)})
+                    อ่านตอนถัดไป (
+                    {formatChapterNumber(nextChapter.chapterNumber)})
                     <ChevronRight className="h-4 w-4" />
                   </Link>
                 ) : (
                   <Link
                     href={`/series/${series.id}`}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#f05252] px-5 py-2.5 text-sm font-semibold text-white"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#f05252] px-6 py-2.5 text-sm font-semibold text-white"
                   >
                     กลับหน้ารายการตอน
                   </Link>
@@ -451,16 +560,23 @@ function ReaderContent({
             )}
             <p className="mt-3 text-center text-[11px] text-[#667085]">
               {readMode === "paged_rtl"
-                ? "โหมดญี่ปุ่น (ขวา→ซ้าย): แตะฝั่งซ้ายเพื่อไปหน้าถัดไป • แตะตรงกลางซ่อนเมนู"
-                : "โหมดซ้าย→ขวา: แตะฝั่งขวาเพื่อไปหน้าถัดไป • แตะตรงกลางซ่อนเมนู"}
+                ? "โหมดญี่ปุ่น (ขวา→ซ้าย): แตะฝั่งซ้ายไปหน้าถัดไป • แตะตรงกลางซ่อนเมนู"
+                : "โหมดซ้าย→ขวา: แตะฝั่งขวาไปหน้าถัดไป • แตะตรงกลางซ่อนเมนู"}
             </p>
           </div>
         )}
       </main>
 
+      {/* Subtle floating page badge when HUD is hidden */}
+      {!showHud && pages.length > 0 && (
+        <div className="pointer-events-none fixed bottom-4 right-4 z-30 rounded-full border border-white/15 bg-black/70 px-3 py-1 font-mono text-[11px] text-white/80 backdrop-blur-md">
+          {currentPage} / {pages.length}
+        </div>
+      )}
+
       {/* Bottom Floating HUD */}
       <footer
-        className={`fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#0b0d12]/90 backdrop-blur-xl transition-transform duration-200 ${
+        className={`fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#0a0c12]/88 backdrop-blur-xl transition-transform duration-200 ${
           showHud ? "translate-y-0" : "translate-y-full"
         }`}
       >
@@ -471,7 +587,7 @@ function ReaderContent({
             onClick={() =>
               prevChapter && router.push(`/read/${series.id}/${prevChapter.id}`)
             }
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-white transition hover:bg-white/10 disabled:opacity-30"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-white transition hover:bg-white/10 disabled:opacity-30"
             aria-label="ตอนก่อนหน้า"
           >
             <ChevronLeft className="h-4 w-4" />
@@ -481,7 +597,7 @@ function ReaderContent({
             value={chapter.id}
             onChange={(e) => router.push(`/read/${series.id}/${e.target.value}`)}
             aria-label="เลือกตอน"
-            className="hidden max-w-[180px] shrink-0 rounded-lg border border-white/10 bg-[#181c28] px-2.5 py-2 text-xs text-white focus:border-[#f05252] focus:outline-none sm:block"
+            className="hidden max-w-[170px] shrink-0 rounded-xl border border-white/10 bg-[#171b27] px-2.5 py-2 text-xs text-white focus:border-[#f05252] focus:outline-none sm:block"
           >
             {chapters.map((c) => (
               <option key={c.id} value={c.id}>
@@ -491,7 +607,7 @@ function ReaderContent({
           </select>
 
           <div className="flex flex-1 items-center gap-2.5">
-            <span className="w-8 text-right font-mono text-xs text-[#d0d5dd]">
+            <span className="w-7 text-right font-mono text-xs text-white">
               {currentPage}
             </span>
             <input
@@ -518,7 +634,7 @@ function ReaderContent({
               }}
               className="flex-1 accent-[#f05252]"
             />
-            <span className="w-8 font-mono text-xs text-[#98a2b3]">
+            <span className="w-7 font-mono text-xs text-[#98a2b3]">
               {pages.length}
             </span>
           </div>
@@ -529,7 +645,7 @@ function ReaderContent({
             onClick={() =>
               nextChapter && router.push(`/read/${series.id}/${nextChapter.id}`)
             }
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-white transition hover:bg-white/10 disabled:opacity-30"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-white transition hover:bg-white/10 disabled:opacity-30"
             aria-label="ตอนถัดไป"
           >
             <ChevronRight className="h-4 w-4" />

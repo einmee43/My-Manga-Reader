@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import type { MangaPage } from "@/types/manga";
 
 interface MangaPageArtProps {
@@ -15,15 +16,27 @@ export function MangaPageArt({
   chapterNumber,
   showRaw,
 }: MangaPageArtProps) {
-  // Real uploaded image preview (WebP from browser Canvas compression)
+  const [loaded, setLoaded] = useState(false);
+
+  // Real uploaded image preview (WebP or Google Drive streamed page)
   if (page.previewUrl) {
     return (
-      <div className="relative w-full overflow-hidden bg-[#0e1017]">
+      <div className="relative w-full overflow-hidden bg-[#0c0e14]">
+        {!loaded && (
+          <div className="skeleton flex aspect-[2/3] w-full items-center justify-center text-xs font-mono text-[#667085]">
+            กำลังโหลดหน้า {page.pageOrder}...
+          </div>
+        )}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={page.previewUrl}
           alt={`${seriesTitle} ตอนที่ ${chapterNumber} หน้า ${page.pageOrder}`}
-          className="block h-auto w-full select-none object-contain"
+          loading={page.pageOrder <= 3 ? "eager" : "lazy"}
+          decoding="async"
+          onLoad={() => setLoaded(true)}
+          className={`block h-auto w-full select-none object-contain transition-opacity duration-200 ${
+            loaded ? "opacity-100" : "h-0 opacity-0"
+          }`}
           draggable={false}
         />
         {showRaw && (

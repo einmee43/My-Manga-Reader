@@ -1,54 +1,64 @@
 "use client";
 
+import { useState } from "react";
 import type { Series } from "@/types/manga";
 
 interface MangaCoverProps {
   series: Pick<Series, "title" | "altTitle" | "coverStyle" | "coverImageUrl">;
   className?: string;
   compact?: boolean;
+  /** Hide text overlay when title is rendered cleanly below the cover card. */
+  hideOverlayTitle?: boolean;
 }
 
 export function MangaCover({
   series,
   className = "",
   compact = false,
+  hideOverlayTitle = false,
 }: MangaCoverProps) {
   const { primary, secondary, accent, badgeText, jpKanji, pattern } =
     series.coverStyle;
+  const [imgFailed, setImgFailed] = useState(false);
 
-  if (series.coverImageUrl) {
+  if (series.coverImageUrl && !imgFailed) {
     return (
       <div
-        className={`relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-white/10 bg-[#12151e] select-none ${className}`}
+        className={`relative aspect-[2/3] w-full overflow-hidden rounded-2xl border border-white/10 bg-[#10131c] shadow-lg shadow-black/40 select-none ${className}`}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={series.coverImageUrl}
           alt={series.title}
-          className="h-full w-full object-cover"
+          onError={() => setImgFailed(true)}
+          className="h-full w-full object-cover object-top transition-transform duration-500 ease-out group-hover:scale-[1.04]"
           loading="lazy"
         />
-        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent p-3 pt-10">
-          <p
-            className={`line-clamp-2 font-bold leading-snug text-white drop-shadow ${
-              compact ? "text-xs" : "text-sm"
-            }`}
-          >
-            {series.title}
-          </p>
-        </div>
+        {!hideOverlayTitle ? (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent p-3 pt-12">
+            <p
+              className={`line-clamp-2 font-bold leading-snug text-white drop-shadow ${
+                compact ? "text-xs" : "text-sm"
+              }`}
+            >
+              {series.title}
+            </p>
+          </div>
+        ) : (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/55 to-transparent" />
+        )}
+        <div className="pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-inset ring-white/10" />
       </div>
     );
   }
 
   return (
     <div
-      className={`relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-white/10 select-none ${className}`}
+      className={`relative aspect-[2/3] w-full overflow-hidden rounded-2xl border border-white/10 shadow-lg shadow-black/40 select-none ${className}`}
       style={{
         background: `linear-gradient(160deg, ${primary} 0%, ${secondary} 75%, #07080c 100%)`,
       }}
     >
-      {/* Decorative pattern SVG */}
       <svg
         className="pointer-events-none absolute inset-0 h-full w-full opacity-35"
         viewBox="0 0 200 300"
@@ -92,7 +102,6 @@ export function MangaCover({
               <line key={`h-${i}`} x1="0" y1={i * 25} x2="200" y2={i * 25} />
             ))}
             <circle cx="130" cy="110" r="46" fill="none" stroke={accent} strokeWidth="1.5" strokeOpacity="0.45" />
-            <circle cx="130" cy="110" r="64" fill="none" stroke={accent} strokeWidth="0.8" strokeDasharray="4 4" strokeOpacity="0.4" />
           </g>
         )}
         {pattern === "waves" && (
@@ -135,23 +144,19 @@ export function MangaCover({
         )}
       </svg>
 
-      {/* Spine crease highlight */}
       <div className="pointer-events-none absolute inset-y-0 left-0 w-3 bg-gradient-to-r from-black/45 to-transparent" />
 
-      {/* Top badge */}
       {!compact && (
-        <div className="absolute top-3 left-3 right-3 flex items-center justify-between">
+        <div className="absolute left-3 right-3 top-3 flex items-center justify-between">
           <span
-            className="rounded px-2 py-0.5 text-[10px] font-bold tracking-[0.16em] text-white/95 backdrop-blur-sm"
+            className="rounded-md px-2 py-0.5 text-[10px] font-bold tracking-[0.14em] text-white/95 backdrop-blur-sm"
             style={{ backgroundColor: `${accent}cc` }}
           >
             {badgeText}
           </span>
-          <span className="h-2 w-2 rounded-full opacity-90" style={{ backgroundColor: accent }} />
         </div>
       )}
 
-      {/* Vertical kanji watermark */}
       <div
         className={`pointer-events-none absolute right-2.5 font-serif font-bold leading-none text-white/15 ${
           compact ? "top-2 text-2xl" : "top-14 text-5xl"
@@ -161,25 +166,21 @@ export function MangaCover({
         {jpKanji}
       </div>
 
-      {/* Bottom title plate */}
-      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/75 to-transparent p-3.5 pt-14">
-        <div
-          className="mb-1.5 h-0.5 w-8 rounded-full"
-          style={{ backgroundColor: accent }}
-        />
-        <p
-          className={`line-clamp-2 font-bold leading-snug text-white drop-shadow ${
-            compact ? "text-xs" : "text-sm sm:text-[15px]"
-          }`}
-        >
-          {series.title}
-        </p>
-        {!compact && (
-          <p className="mt-1 truncate text-[11px] text-white/55">
-            {series.altTitle}
+      {!hideOverlayTitle && (
+        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent p-3.5 pt-14">
+          <div
+            className="mb-1.5 h-0.5 w-8 rounded-full"
+            style={{ backgroundColor: accent }}
+          />
+          <p
+            className={`line-clamp-2 font-bold leading-snug text-white drop-shadow ${
+              compact ? "text-xs" : "text-sm"
+            }`}
+          >
+            {series.title}
           </p>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

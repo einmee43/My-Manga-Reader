@@ -51,11 +51,11 @@ const DEFAULT_READER_SETTINGS: ReaderSettings = {
   preloadCount: 3,
 };
 
-const DEFAULT_STATE: PersistedState = {
-  series: INITIAL_SERIES,
-  chapters: INITIAL_CHAPTERS,
-  progress: INITIAL_PROGRESS,
-  glossary: INITIAL_GLOSSARY,
+const EMPTY_STATE: PersistedState = {
+  series: [],
+  chapters: [],
+  progress: [],
+  glossary: [],
   readerSettings: DEFAULT_READER_SETTINGS,
   rootFolderId: "1G2NBw2oEiA8dRcse_5jNqTVAs30Xwa7W",
 };
@@ -183,7 +183,7 @@ export function MangaStoreProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const [state, setState] = useState<PersistedState>(DEFAULT_STATE);
+  const [state, setState] = useState<PersistedState>(EMPTY_STATE);
   const [hydrated, setHydrated] = useState(false);
   const [isLiveMode, setIsLiveMode] = useState(false);
   const [isPublicCatalog, setIsPublicCatalog] = useState(false);
@@ -410,28 +410,46 @@ export function MangaStoreProvider({
           const raw = window.localStorage.getItem(STORAGE_KEY);
           if (raw) {
             const parsed = JSON.parse(raw) as Partial<PersistedState>;
-            setState((prev) => ({
-              series: Array.isArray(parsed.series) ? parsed.series : prev.series,
+            setState({
+              series: Array.isArray(parsed.series)
+                ? parsed.series
+                : INITIAL_SERIES,
               chapters: Array.isArray(parsed.chapters)
                 ? parsed.chapters
-                : prev.chapters,
+                : INITIAL_CHAPTERS,
               progress: Array.isArray(parsed.progress)
                 ? parsed.progress
-                : prev.progress,
+                : INITIAL_PROGRESS,
               glossary: Array.isArray(parsed.glossary)
                 ? parsed.glossary
-                : prev.glossary,
+                : INITIAL_GLOSSARY,
               readerSettings: parsed.readerSettings
                 ? { ...DEFAULT_READER_SETTINGS, ...parsed.readerSettings }
-                : prev.readerSettings,
+                : DEFAULT_READER_SETTINGS,
               rootFolderId:
                 typeof parsed.rootFolderId === "string"
                   ? parsed.rootFolderId
-                  : prev.rootFolderId,
-            }));
+                  : EMPTY_STATE.rootFolderId,
+            });
+          } else {
+            setState({
+              series: INITIAL_SERIES,
+              chapters: INITIAL_CHAPTERS,
+              progress: INITIAL_PROGRESS,
+              glossary: INITIAL_GLOSSARY,
+              readerSettings: DEFAULT_READER_SETTINGS,
+              rootFolderId: EMPTY_STATE.rootFolderId,
+            });
           }
         } catch {
-          // ignore
+          setState({
+            series: INITIAL_SERIES,
+            chapters: INITIAL_CHAPTERS,
+            progress: INITIAL_PROGRESS,
+            glossary: INITIAL_GLOSSARY,
+            readerSettings: DEFAULT_READER_SETTINGS,
+            rootFolderId: EMPTY_STATE.rootFolderId,
+          });
         } finally {
           setHydrated(true);
         }
@@ -964,7 +982,14 @@ export function MangaStoreProvider({
   const resetDemoData = useCallback(() => {
     if (isLiveMode) return;
     setSessionPages({});
-    setState(DEFAULT_STATE);
+    setState({
+      series: INITIAL_SERIES,
+      chapters: INITIAL_CHAPTERS,
+      progress: INITIAL_PROGRESS,
+      glossary: INITIAL_GLOSSARY,
+      readerSettings: DEFAULT_READER_SETTINGS,
+      rootFolderId: EMPTY_STATE.rootFolderId,
+    });
     try {
       window.localStorage.removeItem(STORAGE_KEY);
     } catch {
